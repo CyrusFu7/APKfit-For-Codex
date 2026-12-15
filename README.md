@@ -1,0 +1,186 @@
+# apkfit
+
+**Will this APK install on my phone?**
+
+apkfit is a small, offline command-line tool that answers that question in
+plain language — before you copy the file to your phone and hit Android's
+vague *"App not installed"* error.
+
+It reads the APK's binary manifest and signing certificate with the Python
+standard library only. No Android SDK, no `aapt`, no upload: your APK
+never leaves your machine.
+
+```text
+$ apkfit check MusicSquare-1.0.apk --api 31 --abi arm64-v8a
+
+Package: com.muse.musicsquare
+Version: 1.0 (Version code: 1)
+Size: 148.7 KB
+Minimum Android: Android 8.0 (API 26)
+Target Android: Android 14 (API 34)
+Permissions: android.permission.INTERNET, android.permission.ACCESS_NETWORK_STATE
+Native ABIs: none
+Signing certificate (SHA-256): c9e851abbcbc2f6f9522062db416224142159d3e808b5aa0f4af2e65bc0c6658
+
+✅ Verdict: Should install on this phone
+  Why:
+    - all checks passed
+  Warnings:
+    - this app allows cleartext (http) network traffic
+```
+
+[中文文档](README.zh-CN.md) · [Getting started](docs/getting-started.md)
+
+## Why apkfit exists
+
+If you build Android apps with AI agents (or receive APKs built by one),
+you have seen this loop: build → send to phone → *"App not installed"* →
+no reason given. The usual causes are boring and checkable:
+
+- the APK needs a newer Android than the phone has (`minSdk` too high),
+- the APK has native code for the wrong CPU (`arm64-v8a` vs `x86`),
+- the new build was signed with a different key than the installed one
+  (Android silently refuses the update),
+- the new build has a lower `versionCode` (downgrade blocked).
+
+Existing tools either need the full Android SDK (`apkanalyzer`,
+`apksigner`), or are websites you must upload your APK to. apkfit
+packages exactly these checks as one free, offline, no-SDK CLI with
+plain-language verdicts and CI-friendly exit codes.
+
+**Honest scope:** apkfit is not the first APK inspector or the first APK
+comparison tool. Its difference is the combination — offline, no SDK,
+plain-language verdict for *your* phone, two-APK upgrade check, JSON +
+exit codes for CI, English and Chinese output — in one tiny stdlib-only
+tool.
+
+## Install
+
+Python 3.9+ and nothing else:
+
+```bash
+pip install apkfit
+# or, from this repo:
+pip install .
+```
+
+## Usage
+
+### `check` — will this APK install on my phone?
+
+```bash
+apkfit check app.apk --api 31 --abi arm64-v8a
+```
+
+- `--api` is the phone's Android API level (31 = Android 12, 34 =
+  Android 14). Find yours in *Settings → About phone → Android version*,
+  or just try the number that matches your version.
+- `--abi` is the phone's CPU architecture (`arm64-v8a` on most modern
+  phones). Omit it to skip the ABI check.
+
+When it will *not* install, apkfit says why, in plain language:
+
+```text
+$ apkfit check YunGet-2.7.44-arm64-v8a.apk --api 31 --abi x86
+
+❌ Verdict: Won't install on this phone
+  Why:
+    - has native code only for arm64-v8a, but this phone needs x86
+  Warnings:
+    - asks for sensitive permissions: android.permission.POST_NOTIFICATIONS,
+      android.permission.CAMERA, android.permission.WRITE_EXTERNAL_STORAGE
+```
+
+### `compare` — will the new APK install *over* the old one?
+
+```bash
+apkfit compare old.apk new.apk
+```
+
+Android allows an in-place update only when the package name matches,
+the `versionCode` does not go backwards, and the signing certificate is
+identical. apkfit checks all three:
+
+```text
+$ apkfit compare pods-manager-v1.0.apk pods-manager-v1.1.apk
+
+✅ Verdict: Installs over the old version
+  Why:
+    - same package, versionCode not lower, same signing key
+```
+
+A signature mismatch is the classic silent failure — apkfit names it:
+
+```text
+$ apkfit compare old.apk new.apk
+
+❌ Verdict: Won't install over the old version
+  Why:
+    - signed with a different key (certificate SHA-256 differs) -- Android
+      will refuse with 'App not installed'. Uninstall the old version first
+      (your app data will be lost), or rebuild with the original key.
+```
+
+### `info` — plain-language summary of one APK
+
+```bash
+apkfit info app.apk
+```
+
+Prints package, version, size, min/target SDK, permissions, native ABIs,
+and the signing-certificate SHA-256.
+
+## Options
+
+| Flag | Effect |
+| --- | --- |
+| `--lang en\|zh` | Output language (default `en`). |
+| `--format text\|json` | Human text or machine JSON (default `text`). |
+
+```bash
+apkfit check app.apk --api 31 --lang zh        # Chinese verdicts
+apkfit check app.apk --api 31 --format json     # JSON for scripts and CI
+```
+
+## Exit codes (for CI)
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Verdict OK (installs / compatible) |
+| `1` | Verdict not OK (won't install / incompatible) |
+| `2` | Usage or file error (missing file, not an APK, …) |
+
+Example CI gate:
+
+```yaml
+- run: apkfit check build/app.apk --api 31 --abi arm64-v8a
+```
+
+## What apkfit checks
+
+| Check | Source |
+| --- | --- |
+| `minSdk` vs phone API level | `AndroidManifest.xml` |
+| Native ABIs vs phone ABI | `lib/<abi>/` entries |
+| Same package / versionCode / signing certificate | manifest + certificate SHA-256 |
+| Warnings: debuggable build, cleartext traffic, old `targetSdk`, sensitive permissions | manifest |
+
+Certificates are read from the v2/v3 APK Signing Block when present,
+falling back to v1 JAR signing (`META-INF/*.RSA`). Only the certificate
+bytes are hashed (SHA-256); no private key is ever read, and nothing is
+uploaded.
+
+## Development
+
+```bash
+git clone https://github.com/CyrusFu7/apkfit.git
+cd apkfit
+python -m pytest -q
+```
+
+Python 3.9+, standard library only; tests use `pytest`. See
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+MIT — see [LICENSE](LICENSE).
