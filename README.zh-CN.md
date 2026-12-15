@@ -1,0 +1,178 @@
+# apkfit
+
+**这个 APK 能装到我的手机上吗？**
+
+apkfit 是一个小巧的离线命令行工具，用大白话回答这个问题——不用先把
+文件传到手机上，再对着安卓那句含糊的“应用未安装”干瞪眼。
+
+它只用 Python 标准库读取 APK 的二进制清单和签名证书。不需要 Android
+SDK，不需要 `aapt`，也不用上传：你的 APK 永远不会离开自己的电脑。
+
+```text
+$ apkfit check MusicSquare-1.0.apk --api 31 --abi arm64-v8a --lang zh
+
+包名: com.muse.musicsquare
+版本名: 1.0 (版本号: 1)
+大小: 148.7 KB
+最低安卓版本: Android 8.0 (API 26)
+目标安卓版本: Android 14 (API 34)
+权限: android.permission.INTERNET, android.permission.ACCESS_NETWORK_STATE
+原生架构: 无
+签名证书（SHA-256）: c9e851abbcbc2f6f9522062db416224142159d3e808b5aa0f4af2e65bc0c6658
+
+✅ 结论: 可以在这台手机上安装
+  原因:
+    - 全部检查通过
+  提醒:
+    - 这个应用允许明文（http）网络流量
+```
+
+[English](README.md) · [快速上手](docs/getting-started.md)
+
+## 为什么做 apkfit
+
+如果你用 AI 助手帮你做安卓应用（或者收到别人发来的 APK），一定见过
+这个循环：打包 → 传到手机 → “应用未安装” → 没有任何原因。常见原因
+其实都很简单，也都能提前查出来：
+
+- APK 要求的安卓版本比手机高（`minSdk` 太高）；
+- APK 的原生代码是给别的 CPU 准备的（`arm64-v8a` 还是 `x86`）；
+- 新版本用的签名和手机上装的旧版本不一样（安卓会悄悄拒绝更新）；
+- 新版本的 `versionCode` 反而更低（安卓不允许降级）。
+
+现有的工具要么需要完整的 Android SDK（`apkanalyzer`、`apksigner`），
+要么是网站，得先把 APK 上传上去。apkfit 把这些检查打包成一个免费、
+离线、无需 SDK 的小工具：大白话结论、能直接用在 CI 里的退出码，
+还有中英文输出。
+
+**说清楚范围：** apkfit 不是第一个 APK 检查工具，也不是第一个 APK
+对比工具。它的不同之处在于组合——离线、无 SDK、针对“你的手机”给
+出大白话结论、能检查两个 APK 能否覆盖安装、支持 JSON 和退出码、
+中英文输出——全部装进一个只用标准库的小工具里。
+
+## 安装
+
+只需要 Python 3.9+，别的什么都不需要：
+
+```bash
+pip install apkfit
+# 或者从这个仓库安装：
+pip install .
+```
+
+## 用法
+
+### `check` —— 这个 APK 能装到我的手机上吗？
+
+```bash
+apkfit check app.apk --api 31 --abi arm64-v8a
+```
+
+- `--api` 是手机的安卓 API 级别（31 = Android 12，34 = Android 14）。
+  在“设置 → 关于手机 → Android 版本”里可以查到。
+- `--abi` 是手机的 CPU 架构（现在大部分手机都是 `arm64-v8a`）。不写
+  就跳过架构检查。
+
+如果装不上，apkfit 会用大白话告诉你原因：
+
+```text
+$ apkfit check YunGet-2.7.44-arm64-v8a.apk --api 31 --abi x86
+
+❌ 结论: 无法在这台手机上安装
+  原因:
+    - 只带了 arm64-v8a 的原生代码，但这台手机需要 x86
+  提醒:
+    - 申请了敏感权限：android.permission.POST_NOTIFICATIONS、
+      android.permission.CAMERA、android.permission.WRITE_EXTERNAL_STORAGE
+```
+
+### `compare` —— 新 APK 能直接覆盖安装到旧版本上吗？
+
+```bash
+apkfit compare old.apk new.apk
+```
+
+安卓允许原地更新的条件很严格：包名相同、`versionCode` 不能倒退、
+签名证书必须完全一致。apkfit 三项都查：
+
+```text
+$ apkfit compare pods-manager-v1.0.apk pods-manager-v1.1.apk
+
+✅ 结论: 可以直接覆盖安装到旧版本上
+  原因:
+    - 包名相同、版本号没有倒退、签名一致
+```
+
+签名不一致是最常见的“悄悄失败”，apkfit 会直接点出来：
+
+```text
+$ apkfit compare old.apk new.apk
+
+❌ 结论: 无法覆盖安装到旧版本上
+  原因:
+    - 签名不一致（证书 SHA-256 不同），安卓会报“应用未安装”。请先卸载
+      旧版本（应用数据会丢失），或者用原来的密钥重新打包。
+```
+
+### `info` —— 一个 APK 的大白话摘要
+
+```bash
+apkfit info app.apk
+```
+
+打印包名、版本、大小、最低/目标安卓版本、权限、原生架构和签名证书
+SHA-256。
+
+## 选项
+
+| 参数 | 作用 |
+| --- | --- |
+| `--lang en\|zh` | 输出语言（默认 `en`，英语） |
+| `--format text\|json` | 人看的文本，或给脚本用的 JSON（默认 `text`） |
+
+```bash
+apkfit check app.apk --api 31 --lang zh        # 中文结论
+apkfit check app.apk --api 31 --format json     # 给脚本和 CI 用的 JSON
+```
+
+## 退出码（给 CI 用）
+
+| 退出码 | 含义 |
+| --- | --- |
+| `0` | 结论通过（能装 / 兼容） |
+| `1` | 结论不通过（装不上 / 不兼容） |
+| `2` | 用法或文件错误（文件不存在、不是 APK……） |
+
+CI 里可以这样用：
+
+```yaml
+- run: apkfit check build/app.apk --api 31 --abi arm64-v8a
+```
+
+## apkfit 检查了什么
+
+| 检查项 | 数据来源 |
+| --- | --- |
+| `minSdk` 对比手机 API 级别 | `AndroidManifest.xml` |
+| 原生架构对比手机 ABI | `lib/<abi>/` 目录 |
+| 包名 / versionCode / 签名证书是否一致 | 清单 + 证书 SHA-256 |
+| 提醒：可调试版本、明文流量、过旧的 `targetSdk`、敏感权限 | 清单 |
+
+证书优先从 v2/v3 APK 签名块里读，没有的话回退到 v1 JAR 签名
+（`META-INF/*.RSA`）。只对证书字节做 SHA-256，从不读取私钥，
+也不上传任何东西。
+
+## 开发
+
+```bash
+git clone https://github.com/CyrusFu7/apkfit.git
+cd apkfit
+python -m pytest -q
+```
+
+Python 3.9+，只用标准库；测试用 `pytest`。见
+[CONTRIBUTING.md](CONTRIBUTING.md)。
+
+## 许可证
+
+MIT 许可证，见 [LICENSE](LICENSE)。
