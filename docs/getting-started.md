@@ -1,0 +1,78 @@
+# Getting started with apkfit
+
+This guide gets you from zero to your first verdict in five minutes.
+No Android SDK, no phone needed for the first run — just Python 3.9+.
+
+## 1. Install
+
+```bash
+pip install apkfit
+```
+
+Or run it from a checkout of this repo without installing:
+
+```bash
+git clone https://github.com/CyrusFu7/apkfit.git
+cd apkfit
+PYTHONPATH=src python -m apkfit --help
+```
+
+## 2. Find your phone's API level and ABI
+
+apkfit checks an APK against *your* phone, so it needs two facts:
+
+| Fact | Where to find it |
+| --- | --- |
+| API level | *Settings → About phone → Android version*. Android 12 = API 31, Android 13 = API 33, Android 14 = API 34. |
+| ABI | Almost every phone made since 2018 is `arm64-v8a`. If your phone is very old, it may be `armeabi-v7a`. |
+
+Don't know yours? Try `--api 31 --abi arm64-v8a` first — that matches
+most phones in use today.
+
+## 3. Check an APK
+
+```bash
+apkfit check app.apk --api 31 --abi arm64-v8a
+```
+
+You get a verdict plus the reasons. Exit code `0` means "should install",
+`1` means "won't install".
+
+## 4. Check whether an update installs over the old version
+
+```bash
+apkfit compare old.apk new.apk
+```
+
+This is the check that saves you from Android's silent
+*"App not installed"*: same package, versionCode not lower, same signing
+certificate. If the signature differs, apkfit tells you plainly that you
+must uninstall first (losing app data) or rebuild with the original key.
+
+## 5. Chinese output
+
+```bash
+apkfit check app.apk --api 31 --lang zh
+```
+
+## 6. Use it in CI
+
+`--format json` prints machine-readable output, and the exit code is
+`0` / `1` / `2` (OK / not OK / error), so a build pipeline can gate on it:
+
+```yaml
+- run: apkfit check build/app.apk --api 31 --abi arm64-v8a
+```
+
+## 7. What if apkfit says "unknown"?
+
+- **Signing certificate: unknown** — the APK is unsigned or its
+  signature could not be read. Unsigned APKs cannot be installed on a
+  normal phone anyway.
+- **Minimum Android: unknown** — the manifest is missing the SDK info.
+  apkfit skips that check instead of guessing.
+
+## Next steps
+
+- Read the full command reference in [README.md](../README.md).
+- Found a bug? See [CONTRIBUTING.md](../CONTRIBUTING.md).
