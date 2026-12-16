@@ -52,7 +52,7 @@ $ apkfit check MusicSquare-1.0.apk --api 31 --abi arm64-v8a --lang zh
 
 ## 安装
 
-只需要 Python 3.9+，别的什么都不需要：
+只需要 Python 3.10+，别的什么都不需要：
 
 ```bash
 pip install apkfit
@@ -170,7 +170,7 @@ cd apkfit
 python -m pytest -q
 ```
 
-Python 3.9+，只用标准库；测试用 `pytest`。见
+Python 3.10+，只用标准库；测试用 `pytest`。见
 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 许可证
