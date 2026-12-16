@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Will this APK install on my phone? Plain-language APK checks, no Android SDK needed."
 readme = "README.md"
 license = { text = "MIT" }
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 authors = [{ name = "CyrusFu7" }]
 keywords = ["android", "apk", "install", "signature", "versioncode"]
 classifiers = [
