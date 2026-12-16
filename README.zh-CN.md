@@ -141,7 +141,7 @@ apkfit check app.apk --api 31 --format json     # 给脚本和 CI 用的 JSON
 | --- | --- |
 | `0` | 结论通过（能装 / 兼容） |
 | `1` | 结论不通过（装不上 / 不兼容） |
-| `2` | 用法或文件错误（文件不存在、不是 APK……） |
+| `2` | 用法或文件错误（文件不存在、不是 APK、AndroidManifest.xml 已损坏……） |
 
 CI 里可以这样用：
 
