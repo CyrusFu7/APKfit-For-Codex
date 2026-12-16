@@ -151,7 +151,7 @@ apkfit check app.apk --api 31 --format json     # JSON for scripts and CI
 | --- | --- |
 | `0` | Verdict OK (installs / compatible) |
 | `1` | Verdict not OK (won't install / incompatible) |
-| `2` | Usage or file error (missing file, not an APK, …) |
+| `2` | Usage or file error (missing file, not an APK, corrupt `AndroidManifest.xml`, …) |
 
 Example CI gate:
 

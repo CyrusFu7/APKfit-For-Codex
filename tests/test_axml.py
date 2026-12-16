@@ -1,5 +1,7 @@
 """Tests for the binary AndroidManifest.xml parser."""
 
+import struct
+
 import pytest
 
 from apkfit.axml import AxmlError, parse_manifest
@@ -54,3 +56,141 @@ def test_version_code_is_int_not_string():
     )
     info = parse_manifest(b.build())
     assert info["version_code"] is None  # string is ignored, not coerced
+
+
+# ---- APK-01：AXML 严格解析 ----
+
+def _chunk_offsets(data: bytes) -> list[tuple[int, int]]:
+    """按声明的 chunk size 走一遍文件，返回 [(offset, size), ...]。"""
+    offs = []
+    off = 8
+    while off + 8 <= len(data):
+        size = struct.unpack_from("<I", data, off + 4)[0]
+        offs.append((off, size))
+        if size < 8:
+            break
+        off += size
+    return offs
+
+
+def _with_u32(data: bytes, off: int, value: int) -> bytes:
+    out = bytearray(data)
+    struct.pack_into("<I", out, off, value)
+    return bytes(out)
+
+
+def _with_u16(data: bytes, off: int, value: int) -> bytes:
+    out = bytearray(data)
+    struct.pack_into("<H", out, off, value)
+    return bytes(out)
+
+
+def test_short_header_is_rejected():
+    with pytest.raises(AxmlError):
+        parse_manifest(b"\x03\x00\x08\x00\x10\x00")
+
+
+def test_bad_magic_is_rejected():
+    data = _with_u16(sample_manifest(), 0, 0x0004)
+    with pytest.raises(AxmlError):
+        parse_manifest(data)
+
+
+def test_truncated_after_manifest_is_rejected():
+    # 在 <uses-sdk> 元素 chunk 中间截断：旧实现会静默返回 package/version，
+    # 把 min_sdk=None 当成"未知"而不是"文件损坏"。
+    # 注意：截断点必须落在 chunk 中间——恰好切在 chunk 边界上得到的是
+    # 一个结构完整、只是更短的合法 Manifest，那不算损坏。
+    data = sample_manifest()
+    offs = _chunk_offsets(data)
+    uses_sdk_off, uses_sdk_size = offs[3]  # <uses-sdk> 元素
+    cut = uses_sdk_off + uses_sdk_size // 2
+    assert cut < len(data)
+    with pytest.raises(AxmlError):
+        parse_manifest(data[:cut])
+
+
+def test_chunk_size_beyond_data_is_rejected():
+    data = sample_manifest()
+    offs = _chunk_offsets(data)
+    uses_sdk_off, _ = offs[3]  # <uses-sdk> 元素
+    bad = _with_u32(data, uses_sdk_off + 4, 0xFFFFFF00)
+    with pytest.raises(AxmlError):
+        parse_manifest(bad)
+
+
+def test_chunk_size_zero_is_rejected():
+    data = sample_manifest()
+    offs = _chunk_offsets(data)
+    manifest_off, _ = offs[1]
+    bad = _with_u32(data, manifest_off + 4, 0)
+    with pytest.raises(AxmlError):
+        parse_manifest(bad)
+
+
+def test_chunk_size_smaller_than_header_is_rejected():
+    data = sample_manifest()
+    offs = _chunk_offsets(data)
+    manifest_off, _ = offs[1]
+    bad = _with_u32(data, manifest_off + 4, 4)
+    with pytest.raises(AxmlError):
+        parse_manifest(bad)
+
+
+def test_chunk_header_size_invalid_is_rejected():
+    data = sample_manifest()
+    offs = _chunk_offsets(data)
+    manifest_off, _ = offs[1]
+    bad = _with_u16(data, manifest_off + 2, 0)
+    with pytest.raises(AxmlError):
+        parse_manifest(bad)
+
+
+def test_trailing_bytes_are_rejected():
+    with pytest.raises(AxmlError):
+        parse_manifest(sample_manifest() + b"\x01\x02\x03")
+
+
+def test_string_pool_offset_out_of_range_is_rejected():
+    data = sample_manifest()
+    # 字符串池在偏移 8 处；偏移表在池头 +28，第一个表项指向第 0 个字符串。
+    bad = _with_u32(data, 8 + 28, 0x00FFFF00)
+    with pytest.raises(AxmlError):
+        parse_manifest(bad)
+
+
+def test_string_pool_truncated_string_is_rejected():
+    data = sample_manifest()
+    # 字符串数据区起点 = 池偏移 + strings_start（池头 +20 处的值）。
+    strings_start = struct.unpack_from("<I", data, 8 + 20)[0]
+    first_string_off = 8 + strings_start
+    # 把第 0 个字符串的 UTF-16 长度改成远超剩余字节。
+    bad = _with_u16(data, first_string_off, 0x7FFF)
+    with pytest.raises(AxmlError):
+        parse_manifest(bad)
+
+
+def test_string_pool_count_too_large_is_rejected():
+    data = sample_manifest()
+    bad = _with_u32(data, 8 + 8, 0xFFFFFF00)  # 字符串数量字段
+    with pytest.raises(AxmlError):
+        parse_manifest(bad)
+
+
+def test_element_attribute_count_overflow_is_rejected():
+    data = sample_manifest()
+    offs = _chunk_offsets(data)
+    manifest_off, _ = offs[1]
+    bad = _with_u16(data, manifest_off + 28, 0xFFFF)  # attribute_count
+    with pytest.raises(AxmlError):
+        parse_manifest(bad)
+
+
+def test_string_index_out_of_range_is_rejected():
+    # <manifest> 元素的 name 索引指向池外：旧实现会静默读成空串。
+    data = sample_manifest()
+    offs = _chunk_offsets(data)
+    manifest_off, _ = offs[1]
+    bad = _with_u32(data, manifest_off + 20, 0x0000FFFF)
+    with pytest.raises(AxmlError):
+        parse_manifest(bad)

@@ -55,21 +55,37 @@ class AxmlError(ValueError):
     """Raised when the bytes are not a valid binary AndroidManifest."""
 
 
-def _u16(data: bytes, off: int) -> int:
+def _u16(data: bytes, off: int, what: str = "uint16",
+         limit: int | None = None) -> int:
+    """Read a little-endian uint16, raising AxmlError outside the bounds."""
+    end = len(data) if limit is None else limit
+    if off < 0 or off + 2 > end:
+        raise AxmlError(f"{what} is outside the input (offset {off})")
     return struct.unpack_from("<H", data, off)[0]
 
 
-def _u32(data: bytes, off: int) -> int:
+def _u32(data: bytes, off: int, what: str = "uint32",
+         limit: int | None = None) -> int:
+    """Read a little-endian uint32, raising AxmlError outside the bounds."""
+    end = len(data) if limit is None else limit
+    if off < 0 or off + 4 > end:
+        raise AxmlError(f"{what} is outside the input (offset {off})")
     return struct.unpack_from("<I", data, off)[0]
 
 
-def _read_utf8_length(data: bytes, off: int) -> tuple[int, int]:
+def _read_utf8_length(data: bytes, off: int,
+                      limit: int | None = None) -> tuple[int, int]:
     """Read one length field of a UTF-8 string. Returns (length, new offset).
 
     AXML encodes lengths in 1 byte, or 2 bytes when the high bit is set.
     """
+    end = len(data) if limit is None else limit
+    if off >= end:
+        raise AxmlError("string length is outside the input")
     first = data[off]
     if first & 0x80:
+        if off + 1 >= end:
+            raise AxmlError("string length is outside the input")
         return ((first & 0x7F) << 8) | data[off + 1], off + 2
     return first, off + 1
 
@@ -79,41 +95,72 @@ class StringPool:
 
     def __init__(self, data: bytes, chunk_off: int, chunk_size: int):
         self.strings: list[str] = []
-        count = _u32(data, chunk_off + 8)
-        # style_count = _u32(data, chunk_off + 12)  # unused
-        flags = _u32(data, chunk_off + 16)
-        strings_start = _u32(data, chunk_off + 20)
+        chunk_end = chunk_off + chunk_size
+        if chunk_size < 28:
+            raise AxmlError("string pool chunk is too small")
+        if chunk_end > len(data):
+            raise AxmlError("string pool chunk extends beyond the input")
+        count = _u32(data, chunk_off + 8, "string pool count")
+        style_count = _u32(data, chunk_off + 12, "string pool style count")
+        flags = _u32(data, chunk_off + 16, "string pool flags")
+        strings_start = _u32(data, chunk_off + 20, "string pool strings_start")
         # styles_start = _u32(data, chunk_off + 24)  # unused
         is_utf8 = bool(flags & FLAG_UTF8)
         offsets_base = chunk_off + 28  # header size of a string-pool chunk
+        # 偏移表（字符串 + 样式）必须完整落在 chunk 内，否则 count 就是假的。
+        if 28 + 4 * count + 4 * style_count > chunk_size:
+            raise AxmlError("string pool offset table extends beyond its chunk")
+        if strings_start < 28 + 4 * count + 4 * style_count:
+            raise AxmlError("string pool strings_start is too small")
+        if strings_start > chunk_size:
+            raise AxmlError("string pool strings_start is outside its chunk")
         strings_base = chunk_off + strings_start
         for i in range(count):
-            str_off = strings_base + _u32(data, offsets_base + 4 * i)
+            rel = _u32(data, offsets_base + 4 * i, "string offset")
+            if strings_base + rel > chunk_end:
+                raise AxmlError(f"string {i} offset is outside the string pool")
             self.strings.append(
-                self._read_string(data, str_off, is_utf8)
+                self._read_string(data, strings_base + rel, chunk_end, is_utf8)
             )
 
     @staticmethod
-    def _read_string(data: bytes, off: int, is_utf8: bool) -> str:
+    def _read_string(data: bytes, off: int, limit: int, is_utf8: bool) -> str:
         if is_utf8:
             # Two lengths: UTF-16 length, then UTF-8 length. We only need
             # the second one (the byte length of what follows).
-            _utf16_len, off = _read_utf8_length(data, off)
-            byte_len, off = _read_utf8_length(data, off)
+            _utf16_len, off = _read_utf8_length(data, off, limit)
+            byte_len, off = _read_utf8_length(data, off, limit)
+            if off + byte_len > limit:
+                raise AxmlError("UTF-8 string extends beyond the string pool")
             raw = data[off : off + byte_len]
-            return raw.decode("utf-8", errors="replace")
+            try:
+                return raw.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise AxmlError(f"invalid UTF-8 in string pool: {exc}") from exc
         # UTF-16: length is a uint16 (or two uint16s when the high bit is set).
-        length = _u16(data, off)
+        length = _u16(data, off, "UTF-16 string length", limit)
         off += 2
         if length & 0x8000:
-            length = ((length & 0x7FFF) << 16) | _u16(data, off)
+            length = ((length & 0x7FFF) << 16) | _u16(
+                data, off, "UTF-16 string length", limit
+            )
             off += 2
+        if off + length * 2 > limit:
+            raise AxmlError("UTF-16 string extends beyond the string pool")
         raw = data[off : off + length * 2]
-        return raw.decode("utf-16-le", errors="replace")
+        try:
+            return raw.decode("utf-16-le")
+        except UnicodeDecodeError as exc:
+            raise AxmlError(f"invalid UTF-16 in string pool: {exc}") from exc
 
     def get(self, index: int) -> str:
-        if index == NO_ENTRY or index >= len(self.strings):
+        if index == NO_ENTRY:
             return ""
+        if index >= len(self.strings):
+            raise AxmlError(
+                f"string index {index} is out of range "
+                f"({len(self.strings)} strings in pool)"
+            )
         return self.strings[index]
 
 
@@ -128,11 +175,17 @@ class Attribute:
         self.value = value    # decoded Python value (str / int / bool)
 
 
-def _decode_typed_value(pool: StringPool, data: bytes, off: int) -> object:
-    """Decode the 8-byte typed value at ``off`` into a Python value."""
+def _decode_typed_value(pool: StringPool, data: bytes, off: int,
+                        limit: int) -> object:
+    """Decode the 8-byte typed value at ``off`` into a Python value.
+
+    ``limit`` is the end of the enclosing chunk: the 8 bytes must fit.
+    """
     # Layout: size:u16, res0:u8, data_type:u8, data:u32.
+    if off + 8 > limit:
+        raise AxmlError("typed value extends beyond its chunk")
     data_type = data[off + 3]
-    raw = _u32(data, off + 4)
+    raw = _u32(data, off + 4, "typed value data", limit)
     if data_type == TYPE_STRING:
         return pool.get(raw)
     if data_type == TYPE_INT_DEC:
@@ -152,9 +205,16 @@ def parse_manifest(data: bytes) -> dict:
     Returns keys like ``package``, ``version_code``, ``version_name``,
     ``min_sdk``, ``target_sdk``, ``permissions`` (list), ``debuggable``,
     ``uses_cleartext_traffic``.  Missing values are ``None`` (or ``[]``).
+
+    Strict: any truncated or corrupt chunk raises :class:`AxmlError`.
+    A damaged file never yields a partial result that looks successful.
     """
-    if len(data) < 8 or _u16(data, 0) != 0x0003:
+    if len(data) < 8:
+        raise AxmlError("not a binary Android XML file (too short)")
+    if _u16(data, 0, "file type") != 0x0003:
         raise AxmlError("not a binary Android XML file (bad magic)")
+    if _u16(data, 2, "file header size") != 8:
+        raise AxmlError("not a binary Android XML file (bad header size)")
 
     pool: StringPool | None = None
     out: dict = {
@@ -169,18 +229,38 @@ def parse_manifest(data: bytes) -> dict:
     }
 
     off = 8  # skip the file header
-    while off + 8 <= len(data):
-        chunk_type = _u16(data, off)
-        chunk_size = _u32(data, off + 4)
-        if chunk_size < 8 or off + chunk_size > len(data):
-            break  # truncated / corrupt chunk: stop, keep what we have
+    while off < len(data):
+        if off + 8 > len(data):
+            raise AxmlError(f"truncated chunk header at offset {off}")
+        chunk_type = _u16(data, off, "chunk type")
+        header_size = _u16(data, off + 2, "chunk header size")
+        chunk_size = _u32(data, off + 4, "chunk size")
+        if header_size < 8:
+            raise AxmlError(
+                f"chunk header size {header_size} is too small at offset {off}"
+            )
+        if chunk_size < header_size:
+            raise AxmlError(
+                f"chunk size {chunk_size} is smaller than its header "
+                f"{header_size} at offset {off}"
+            )
+        if off + chunk_size > len(data):
+            raise AxmlError(
+                f"chunk at offset {off} extends beyond the input"
+            )
+        chunk_end = off + chunk_size  # >= off + 8: offset strictly advances
 
-        if chunk_type == CHUNK_STRING_POOL and pool is None:
-            pool = StringPool(data, off, chunk_size)
-        elif chunk_type == CHUNK_START_ELEMENT and pool is not None:
-            _read_element(pool, data, off, out)
+        try:
+            if chunk_type == CHUNK_STRING_POOL and pool is None:
+                pool = StringPool(data, off, chunk_size)
+            elif chunk_type == CHUNK_START_ELEMENT and pool is not None:
+                _read_element(pool, data, off, chunk_end, out)
+        except (struct.error, IndexError, UnicodeDecodeError) as exc:
+            raise AxmlError(
+                f"cannot parse chunk at offset {off}: {exc}"
+            ) from exc
 
-        off += chunk_size
+        off = chunk_end
 
     if pool is None:
         raise AxmlError("no string pool found in AndroidManifest.xml")
@@ -188,7 +268,7 @@ def parse_manifest(data: bytes) -> dict:
 
 
 def _read_element(
-    pool: StringPool, data: bytes, off: int, out: dict
+    pool: StringPool, data: bytes, off: int, chunk_end: int, out: dict
 ) -> None:
     """Read one start-element chunk and copy the facts we need into ``out``."""
     # Start-element layout (all offsets from the chunk start ``off``):
@@ -198,20 +278,31 @@ def _read_element(
     #   id_index(2) class_index(2) style_index(2)
     # attribute_start is relative to the element body, which begins
     # after the 16-byte node header (chunk header + line + comment).
-    name_index = _u32(data, off + 20)
-    attr_start = _u16(data, off + 24)
-    attr_size = _u16(data, off + 26)
-    attr_count = _u16(data, off + 28)
+    # The fixed element header is 36 bytes and must fit in the chunk.
+    if off + 36 > chunk_end:
+        raise AxmlError("start element chunk is too small")
+    name_index = _u32(data, off + 20, "element name index", chunk_end)
+    attr_start = _u16(data, off + 24, "attribute start", chunk_end)
+    attr_size = _u16(data, off + 26, "attribute size", chunk_end)
+    attr_count = _u16(data, off + 28, "attribute count", chunk_end)
+
+    # Each attribute is 20 bytes (ns/name/raw_value + 8-byte typed value).
+    if attr_size < 20:
+        raise AxmlError(f"attribute size {attr_size} is too small")
+    if attr_start < 20:
+        raise AxmlError(f"attribute start {attr_start} is too small")
+    attrs_base = off + 16 + attr_start  # attributes start after the header
+    if attrs_base + attr_count * attr_size > chunk_end:
+        raise AxmlError("attributes extend beyond the element chunk")
 
     tag = pool.get(name_index)
-    attrs_base = off + 16 + attr_start  # attributes start after the header
     attrs: list[Attribute] = []
     for i in range(attr_count):
         a_off = attrs_base + i * attr_size
-        a_ns = pool.get(_u32(data, a_off))
-        a_name = pool.get(_u32(data, a_off + 4))
+        a_ns = pool.get(_u32(data, a_off, "attribute namespace index", chunk_end))
+        a_name = pool.get(_u32(data, a_off + 4, "attribute name index", chunk_end))
         # The typed value starts right after ns/name/raw_value (12 bytes).
-        value = _decode_typed_value(pool, data, a_off + 12)
+        value = _decode_typed_value(pool, data, a_off + 12, chunk_end)
         attrs.append(Attribute(a_ns, a_name, value))
 
     def get(name: str, namespace: str = "") -> object:
