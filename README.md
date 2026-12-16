@@ -56,7 +56,7 @@ tool.
 
 ## Install
 
-Python 3.9+ and nothing else:
+Python 3.10+ and nothing else:
 
 ```bash
 pip install apkfit
@@ -178,7 +178,7 @@ cd apkfit
 python -m pytest -q
 ```
 
-Python 3.9+, standard library only; tests use `pytest`. See
+Python 3.10+, standard library only; tests use `pytest`. See
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
