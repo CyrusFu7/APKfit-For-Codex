@@ -143,6 +143,9 @@ apkfit check app.apk --api 31 --format json     # 给脚本和 CI 用的 JSON
 | `1` | 结论不通过（装不上 / 不兼容） |
 | `2` | 用法或文件错误（文件不存在、不是 APK、AndroidManifest.xml 已损坏……） |
 
+如果二进制 `AndroidManifest.xml` 文件头声明的长度与清单的实际长度不符，
+apkfit 会以退出码 `2` 结束，不输出判断结论。
+
 CI 里可以这样用：
 
 ```yaml

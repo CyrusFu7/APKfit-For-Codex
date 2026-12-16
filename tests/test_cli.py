@@ -4,9 +4,11 @@ import json
 import os
 import subprocess
 import sys
+import zipfile
 
 import pytest
 
+from axml_builder import sample_manifest
 from conftest import MUSICSQUARE, PODS_V1, PODS_V1_1, YUNGET
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -78,6 +80,19 @@ def test_compare_different_apps_fails():
 def test_missing_file_exits_2():
     result = run_cli("info", "/nonexistent/nope.apk")
     assert result.returncode == 2
+
+
+def test_check_rejects_truncated_manifest(tmp_path):
+    path = tmp_path / "truncated.apk"
+    # Remove the final end-element chunk while preserving the original header.
+    with zipfile.ZipFile(path, "w") as apk:
+        apk.writestr("AndroidManifest.xml", sample_manifest()[:-24])
+
+    result = run_cli("check", str(path), "--api", "31", "--format", "json")
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "cannot read" in result.stderr
+    assert "Traceback" not in result.stderr
 
 
 @pytest.mark.skipif(not os.path.exists(MUSICSQUARE), reason="fixture APK absent")

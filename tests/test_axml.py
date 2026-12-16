@@ -96,18 +96,30 @@ def test_bad_magic_is_rejected():
         parse_manifest(data)
 
 
+@pytest.mark.parametrize("size_delta", [-1, 1])
+def test_mismatched_file_size_is_rejected(size_delta):
+    data = sample_manifest()
+    with pytest.raises(AxmlError):
+        parse_manifest(_with_u32(data, 4, len(data) + size_delta))
+
+
+def test_truncation_before_uses_sdk_is_rejected():
+    data = sample_manifest()
+    uses_sdk_off, _ = _chunk_offsets(data)[3]
+    # Every remaining chunk is complete, but the file header promises more.
+    with pytest.raises(AxmlError):
+        parse_manifest(data[:uses_sdk_off])
+
+
 def test_truncated_after_manifest_is_rejected():
-    # 在 <uses-sdk> 元素 chunk 中间截断：旧实现会静默返回 package/version，
-    # 把 min_sdk=None 当成"未知"而不是"文件损坏"。
-    # 注意：截断点必须落在 chunk 中间——恰好切在 chunk 边界上得到的是
-    # 一个结构完整、只是更短的合法 Manifest，那不算损坏。
+    # Keep the file size consistent to exercise the inner chunk check.
     data = sample_manifest()
     offs = _chunk_offsets(data)
     uses_sdk_off, uses_sdk_size = offs[3]  # <uses-sdk> 元素
     cut = uses_sdk_off + uses_sdk_size // 2
     assert cut < len(data)
     with pytest.raises(AxmlError):
-        parse_manifest(data[:cut])
+        parse_manifest(_with_u32(data[:cut], 4, cut))
 
 
 def test_chunk_size_beyond_data_is_rejected():
@@ -147,8 +159,9 @@ def test_chunk_header_size_invalid_is_rejected():
 
 
 def test_trailing_bytes_are_rejected():
+    data = sample_manifest() + b"\x01\x02\x03"
     with pytest.raises(AxmlError):
-        parse_manifest(sample_manifest() + b"\x01\x02\x03")
+        parse_manifest(_with_u32(data, 4, len(data)))
 
 
 def test_string_pool_offset_out_of_range_is_rejected():
