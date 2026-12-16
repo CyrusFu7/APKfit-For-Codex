@@ -10,7 +10,7 @@ that way.
    for a Grade 9 student, so prefer clear code over clever code, and add a
    brief comment (Chinese is fine) where a step is non-obvious.
 3. **Standard library only.** No new dependencies — apkfit must stay
-   installable with nothing but Python 3.9+.
+   installable with nothing but Python 3.10+.
 4. Add or update tests for anything that changes behavior.
 5. Run the tests before opening a pull request:
 
