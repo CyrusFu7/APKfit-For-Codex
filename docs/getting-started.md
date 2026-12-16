@@ -1,7 +1,7 @@
 # Getting started with apkfit
 
 This guide gets you from zero to your first verdict in five minutes.
-No Android SDK, no phone needed for the first run — just Python 3.9+.
+No Android SDK, no phone needed for the first run — just Python 3.10+.
 
 ## 1. Install
 
