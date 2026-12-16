@@ -153,6 +153,10 @@ apkfit check app.apk --api 31 --format json     # JSON for scripts and CI
 | `1` | Verdict not OK (won't install / incompatible) |
 | `2` | Usage or file error (missing file, not an APK, corrupt `AndroidManifest.xml`, …) |
 
+If the binary `AndroidManifest.xml` header declares a size different from
+the actual manifest length, apkfit exits with code `2` without printing
+a verdict.
+
 Example CI gate:
 
 ```yaml

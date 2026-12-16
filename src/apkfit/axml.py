@@ -215,6 +215,12 @@ def parse_manifest(data: bytes) -> dict:
         raise AxmlError("not a binary Android XML file (bad magic)")
     if _u16(data, 2, "file header size") != 8:
         raise AxmlError("not a binary Android XML file (bad header size)")
+    # A file truncated between chunks can still pass every per-chunk check.
+    declared_size = _u32(data, 4, "file size")
+    if declared_size != len(data):
+        raise AxmlError(
+            f"AndroidManifest.xml declares {declared_size} bytes, got {len(data)}"
+        )
 
     pool: StringPool | None = None
     out: dict = {
