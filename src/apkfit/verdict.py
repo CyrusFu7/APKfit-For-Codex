@@ -11,7 +11,8 @@ the whole verdict, not just the labels.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from typing import Literal
 
 from .apk import ApkInfo, api_to_version
 from .i18n import get as strings_for
@@ -118,43 +119,38 @@ def check_install(
     )
 
 
+@dataclass
+class UpgradeVerdict:
+    """Only a compatible comparison should pass an existing boolean CI gate."""
+
+    status: Literal["compatible", "incompatible", "unknown"]
+    title: str
+    reasons: list[str]
+    warnings: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return self.status == "compatible"
+
+    def to_dict(self) -> dict:
+        return {**asdict(self), "ok": self.ok}
+
+
+def _ambiguous_certificate(info: ApkInfo) -> bool:
+    # A primary fingerprint can hide additional signers or conflicting schemes.
+    return any(
+        fingerprint != info.fingerprint
+        for group in info.fingerprints.values()
+        for fingerprint in group
+    )
+
+
 def compare_upgrade(
     old: ApkInfo, new: ApkInfo, lang: str = "en"
-) -> Verdict:
-    """Answer "will the new APK install over the old one?"
-
-    Android's rules for an in-place update are strict: same package
-    name, versionCode not lower than the installed build, and the exact
-    same signing certificate.  apkfit checks all three.
-    """
+) -> UpgradeVerdict:
+    """Estimate upgrade compatibility from metadata and extracted fingerprints."""
     s = strings_for(lang)
-    reasons: list[str] = []
     warnings: list[str] = []
-
-    if old.package != new.package:
-        return Verdict(
-            ok=False,
-            title=s["different_apps"],
-            reasons=[
-                s["package_mismatch"].format(
-                    old=old.package, new=new.package
-                )
-            ],
-        )
-    if (
-        old.version_code is not None
-        and new.version_code is not None
-        and new.version_code < old.version_code
-    ):
-        reasons.append(
-            s["downgrade"].format(
-                old=old.version_code, new=new.version_code
-            )
-        )
-    if old.fingerprint is None or new.fingerprint is None:
-        warnings.append(s["no_cert"])
-    elif old.fingerprint != new.fingerprint:
-        reasons.append(s["sig_mismatch"])
     if (
         old.min_sdk is not None
         and new.min_sdk is not None
@@ -164,16 +160,44 @@ def compare_upgrade(
             s["minsdk_rose"].format(old=old.min_sdk, new=new.min_sdk)
         )
 
-    if reasons:
-        return Verdict(
-            ok=False,
-            title=s["wont_install_over"],
-            reasons=reasons,
-            warnings=warnings,
+    # A known blocker is decisive even if other evidence is missing.
+    if old.package and new.package and old.package != new.package:
+        return UpgradeVerdict(
+            "incompatible",
+            s["different_apps"],
+            [s["package_mismatch"].format(old=old.package, new=new.package)],
         )
-    return Verdict(
-        ok=True,
-        title=s["installs_over"],
-        reasons=[s["same_package_version_key"]],
-        warnings=warnings,
+    if (
+        old.version_code is not None
+        and new.version_code is not None
+        and new.version_code < old.version_code
+    ):
+        return UpgradeVerdict(
+            "incompatible",
+            s["wont_install_over"],
+            [s["downgrade"].format(old=old.version_code, new=new.version_code)],
+            warnings,
+        )
+
+    uncertainties: list[str] = []
+    if not old.package or not new.package:
+        uncertainties.append(s["no_package"])
+    if old.version_code is None or new.version_code is None:
+        uncertainties.append(s["no_version_code"])
+    if not old.fingerprint or not new.fingerprint:
+        uncertainties.append(s["no_cert"])
+    elif _ambiguous_certificate(old) or _ambiguous_certificate(new):
+        uncertainties.append(s["multiple_certs"])
+    elif old.fingerprint != new.fingerprint:
+        uncertainties.append(s["sig_mismatch"])
+
+    if uncertainties:
+        return UpgradeVerdict(
+            "unknown", s["unknown_upgrade"], uncertainties, warnings
+        )
+    return UpgradeVerdict(
+        "compatible",
+        s["installs_over"],
+        [s["same_package_version_key"]],
+        warnings,
     )

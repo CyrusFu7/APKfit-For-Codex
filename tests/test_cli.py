@@ -8,8 +8,9 @@ import zipfile
 
 import pytest
 
-from axml_builder import sample_manifest
+from axml_builder import ANDROID_NS, ManifestBuilder, sample_manifest
 from conftest import MUSICSQUARE, PODS_V1, PODS_V1_1, YUNGET
+from pkcs7_builder import fake_pkcs7
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -64,7 +65,7 @@ def test_check_yunget_abi_mismatch_fails():
 def test_compare_pods_upgrade_ok():
     result = run_cli("compare", PODS_V1, PODS_V1_1)
     assert result.returncode == 0
-    assert "Installs over" in result.stdout
+    assert "Should install over" in result.stdout
 
 
 @pytest.mark.skipif(
@@ -104,3 +105,81 @@ def test_json_output_is_valid():
     payload = json.loads(result.stdout)
     assert payload["package"] == "com.muse.musicsquare"
     assert payload["verdict"]["ok"] is True
+
+
+def _write_apk(path, version, certificate):
+    builder = ManifestBuilder()
+    builder.element("manifest", [
+        ("", "package", "com.example.demo"),
+        (ANDROID_NS, "versionCode", version),
+    ])
+    with zipfile.ZipFile(path, "w") as apk:
+        apk.writestr("AndroidManifest.xml", builder.build())
+        if certificate is not None:
+            apk.writestr("META-INF/TEST.RSA", certificate)
+    return str(path)
+
+
+@pytest.mark.parametrize("lang", ["en", "zh"])
+@pytest.mark.parametrize("version, certificate, status, code", [
+    (3, fake_pkcs7(), "compatible", 0),
+    (1, None, "incompatible", 1),
+    (3, None, "unknown", 3),
+    (3, b"unreadable", "unknown", 3),
+    (3, fake_pkcs7(b"OTHER"), "unknown", 3),
+], ids=["match", "downgrade", "unsigned", "unreadable", "different"])
+def test_compare_json(tmp_path, lang, version, certificate, status, code):
+    old = _write_apk(tmp_path / "old.apk", 2, fake_pkcs7())
+    new = _write_apk(tmp_path / "new.apk", version, certificate)
+    result = run_cli("compare", old, new, "--format", "json", "--lang", lang)
+    assert result.returncode == code
+    assert result.stderr == ""
+    payload = json.loads(result.stdout)
+    assert set(payload) == {"old", "new", "verdict"}
+    verdict = payload["verdict"]
+    assert verdict["status"] == status
+    assert verdict["ok"] is (code == 0)
+    assert verdict["reasons"]
+    assert verdict["warnings"] == []
+    text = run_cli("compare", old, new, "--lang", lang)
+    assert text.returncode == code
+    assert verdict["title"] in text.stdout
+    assert all(reason in text.stdout for reason in verdict["reasons"])
+
+
+def test_compare_multiple_certificates_even_when_primary_matches(tmp_path):
+    old = _write_apk(tmp_path / "old.apk", 2, fake_pkcs7())
+    new = _write_apk(tmp_path / "new.apk", 3, fake_pkcs7())
+    for path in (old, new):
+        with zipfile.ZipFile(path, "a") as apk:
+            apk.writestr("META-INF/SECOND.RSA", fake_pkcs7(b"SECOND"))
+
+    result = run_cli("compare", old, new, "--format", "json")
+    assert result.returncode == 3
+    payload = json.loads(result.stdout)
+    assert payload["old"]["certificate_sha256"]
+    assert payload["old"]["certificate_sha256"] == payload["new"]["certificate_sha256"]
+    assert payload["verdict"]["status"] == "unknown"
+    assert payload["verdict"]["ok"] is False
+    assert "multiple" in payload["verdict"]["reasons"][0]
+
+
+@pytest.mark.parametrize("lang, title, reason", [
+    ("en", "Cannot confirm", "certificate"),
+    ("zh", "无法确认", "证书"),
+])
+def test_compare_unknown_text(tmp_path, lang, title, reason):
+    old = _write_apk(tmp_path / "old.apk", 2, None)
+    new = _write_apk(tmp_path / "new.apk", 3, None)
+    result = run_cli("compare", old, new, "--lang", lang)
+    assert result.returncode == 3
+    assert title in result.stdout and reason in result.stdout
+    assert "✅" not in result.stdout and "❌" not in result.stdout
+
+
+def test_compare_missing_file_is_still_an_error(tmp_path):
+    old = _write_apk(tmp_path / "old.apk", 2, None)
+    result = run_cli("compare", old, str(tmp_path / "missing.apk"), "--format", "json")
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert result.stderr

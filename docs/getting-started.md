@@ -44,10 +44,15 @@ You get a verdict plus the reasons. Exit code `0` means "should install",
 apkfit compare old.apk new.apk
 ```
 
-This is the check that saves you from Android's silent
-*"App not installed"*: same package, versionCode not lower, same signing
-certificate. If the signature differs, apkfit tells you plainly that you
-must uninstall first (losing app data) or rebuild with the original key.
+A different package name or a lower `versionCode` blocks an update.
+When both package names match and the version code stays the same or
+increases, apkfit checks for a single matching certificate fingerprint
+per APK. A higher `minSdk` warns that older devices may lose support.
+
+Missing package, version or certificate information can leave the result
+unknown. Different or ambiguous fingerprints also need review. Verify
+the signing history with the publisher before uninstalling anything.
+apkfit cannot verify APK signatures or key rotation.
 
 ## 5. Chinese output
 
@@ -57,11 +62,17 @@ apkfit check app.apk --api 31 --lang zh
 
 ## 6. Use it in CI
 
-`--format json` prints machine-readable output, and the exit code is
-`0` / `1` / `2` (OK / not OK / error), so a build pipeline can gate on it:
+With both builds available, use the exit code to gate a release.
+Only `0` passes. Code `1` indicates a failed check and `2` a usage or file
+error. Handle the new `compare` code `3` separately for manual review.
+
+In JSON, `compare` adds `verdict.status` with the value `compatible` (0),
+`incompatible` (1) or `unknown` (3). Only `compatible` sets `verdict.ok`
+to `true`. A file error produces no verdict.
 
 ```yaml
 - run: apkfit check build/app.apk --api 31 --abi arm64-v8a
+- run: apkfit compare previous.apk build/app.apk --format json
 ```
 
 ## 7. What if apkfit says "unknown"?

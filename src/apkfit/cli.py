@@ -10,7 +10,8 @@ Subcommands:
   -- plain-language summary of one APK.
 
 Exit codes (so CI can use apkfit as a gate):
-``0`` = verdict OK, ``1`` = verdict not OK, ``2`` = usage/file error.
+``0`` = verdict OK, ``1`` = verdict not OK, ``2`` = usage/file error,
+``3`` = upgrade compatibility unknown (compare only).
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from . import __version__
 from .apk import api_to_version, inspect_apk
 from .axml import AxmlError
 from .i18n import get as strings_for
-from .verdict import check_install, compare_upgrade
+from .verdict import UpgradeVerdict, check_install, compare_upgrade
 
 
 def _fmt_size(size_bytes: int) -> str:
@@ -62,6 +63,8 @@ def _print_info(info, lang: str) -> None:
 def _print_verdict(verdict, lang: str) -> None:
     s = strings_for(lang)
     mark = "✅" if verdict.ok else "❌"
+    if isinstance(verdict, UpgradeVerdict) and verdict.status == "unknown":
+        mark = "❓"
     print(f"{mark} {s['verdict']}: {verdict.title}")
     print(f"  {s['why']}:")
     for reason in verdict.reasons:
@@ -132,7 +135,7 @@ def cmd_compare(args) -> int:
         _print_info(new, args.lang)
         print()
         _print_verdict(verdict, args.lang)
-    return 0 if verdict.ok else 1
+    return {"compatible": 0, "incompatible": 1, "unknown": 3}[verdict.status]
 
 
 def _add_common_options(parser: argparse.ArgumentParser) -> None:
@@ -183,7 +186,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_check.set_defaults(func=cmd_check)
 
     p_compare = sub.add_parser(
-        "compare", help="will the new APK install over the old one?"
+        "compare",
+        help="will the new APK install over the old one?",
+        epilog="Exit codes: 0 compatible, 1 incompatible, 2 usage/file error, 3 unknown.",
     )
     _add_common_options(p_compare)
     p_compare.add_argument("old", help="path to the old .apk file")
