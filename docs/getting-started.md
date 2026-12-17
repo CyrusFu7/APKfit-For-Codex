@@ -54,6 +54,13 @@ unknown. Different or ambiguous fingerprints also need review. Verify
 the signing history with the publisher before uninstalling anything.
 apkfit cannot verify APK signatures or key rotation.
 
+Run `apkfit info app.apk --format json` to inspect the fingerprints in
+`certificate_sha256_by_scheme`. Each list contains signer fingerprints for
+one scheme. The single `certificate_sha256` field is a display shortcut.
+When `signer_evidence_incomplete` is true, review the signing records even
+if the displayed fingerprints match. For signature verification with the
+Android SDK build tools, run `apksigner verify --verbose --print-certs app.apk`.
+
 ## 5. Chinese output
 
 ```bash

@@ -104,9 +104,9 @@ Use `apkfit compare old.apk new.apk --format json` to read
 
 | Status | Exit | Meaning |
 | --- | --- | --- |
-| `compatible` | 0 | Same package, equal or higher `versionCode`, and one matching certificate fingerprint per APK. |
+| `compatible` | 0 | Same package, equal or higher `versionCode`, one matching fingerprint per APK and no unresolved signer records. |
 | `incompatible` | 1 | Different package names or a lower `versionCode`. These take priority over missing evidence. |
-| `unknown` | 3 | A package name, version code or certificate is unavailable, the fingerprints differ, or an APK has multiple distinct fingerprints. |
+| `unknown` | 3 | Missing metadata, incomplete signer evidence, unverified rotation, different fingerprints or multiple distinct signers. |
 
 A higher `minSdk` adds a warning. apkfit compares extracted fingerprints.
 It cannot verify APK signatures or signing key rotation. Check the signing
@@ -171,10 +171,31 @@ handled only codes `0`–`2` should flag `3` for review.
 | Package match / version downgrade / certificate fingerprints | manifest + certificate SHA-256 |
 | Warnings: debuggable build, cleartext traffic, old `targetSdk`, sensitive permissions | manifest |
 
-Certificates are read from the v2/v3 APK Signing Block when present,
-falling back to v1 JAR signing (`META-INF/*.RSA`). Only the certificate
-bytes are hashed (SHA-256); no private key is ever read, and nothing is
-uploaded.
+## Reading signer information
+
+apkfit hashes the original DER bytes of each identified signer certificate
+with SHA-256. It reads public metadata locally and never needs a private key.
+
+- **v1** matches each PKCS#7 signer to a certificate by its encoded issuer
+  and serial number in `META-INF/*.RSA`, `*.DSA` or `*.EC`. A certificate
+  listed first may belong to an issuer.
+- **v2 and v3** use the first certificate in each signer's chain. apkfit
+  compares its public key with the signer record and checks that the two
+  copies of the v3 SDK range agree. It does not select a signer for a
+  particular Android version.
+
+Each APK in JSON retains `certificate_sha256`, a single display value
+chosen in v3, v2, v1 order. Use `certificate_sha256_by_scheme` for all
+identified signer fingerprints, sorted and deduplicated within each scheme.
+`signer_evidence_incomplete` flags unresolved v1 records, recognized rotation
+metadata or an unsupported v3.1 block. A false flag alone proves nothing
+about signature validity. An unsigned APK can have three empty lists.
+
+An invalid v2/v3 signer structure stops inspection with exit code `2`.
+Incomplete evidence yields `unknown` unless another check already rules out
+the update. apkfit cannot verify APK contents, signatures, certificate trust
+or signing history. Use Android's `apksigner verify --verbose --print-certs`
+when you need signature verification.
 
 ## APK inspection limits
 

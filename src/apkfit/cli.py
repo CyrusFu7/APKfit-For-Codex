@@ -57,6 +57,13 @@ def _print_info(info, lang: str) -> None:
     print(f"{s['native_abis']}: {abis}")
     fp = info.fingerprint or s["unknown"]
     print(f"{s['certificate']}: {fp}")
+    distinct = {value for group in info.fingerprints.values() for value in group}
+    if len(distinct) > 1:
+        for scheme, fingerprints in info.fingerprints.items():
+            if fingerprints:
+                print(f"  {scheme}: {', '.join(fingerprints)}")
+    if info.signer_evidence_incomplete:
+        print(f"{s['warnings']}: {s['incomplete_signers']}")
 
 
 def _print_verdict(verdict, lang: str) -> None:

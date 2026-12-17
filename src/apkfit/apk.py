@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 from . import archive
 from .axml import AxmlError, parse_manifest
-from .certs import archive_fingerprints, primary_fingerprint
+from .certs import primary_fingerprint, signing_evidence
 
 # Android API level -> the Android version users see (for plain-language
 # messages). Only levels apkfit is likely to meet are listed; unknown
@@ -58,7 +58,8 @@ class ApkInfo:
     debuggable: bool | None = None
     uses_cleartext_traffic: bool | None = None
     fingerprints: dict = field(default_factory=dict)
-    fingerprint: str | None = None  # the one fingerprint used for compare
+    fingerprint: str | None = None  # legacy primary display value
+    signer_evidence_incomplete: bool = False
 
     @property
     def size_mb(self) -> float:
@@ -79,6 +80,8 @@ class ApkInfo:
             "debuggable": self.debuggable,
             "uses_cleartext_traffic": self.uses_cleartext_traffic,
             "certificate_sha256": self.fingerprint,
+            "certificate_sha256_by_scheme": self.fingerprints,
+            "signer_evidence_incomplete": self.signer_evidence_incomplete,
         }
 
 
@@ -103,7 +106,7 @@ def inspect_apk(path: str) -> ApkInfo:
             for item in apk.zip.infolist()
             if item.filename.startswith("lib/") and "/" in item.filename[4:]
         })
-        fingerprints = archive_fingerprints(apk)
+        fingerprints, incomplete = signing_evidence(apk)
     return ApkInfo(
         path=path,
         size_bytes=apk.size,
@@ -118,4 +121,5 @@ def inspect_apk(path: str) -> ApkInfo:
         uses_cleartext_traffic=manifest["uses_cleartext_traffic"],
         fingerprints=fingerprints,
         fingerprint=primary_fingerprint(fingerprints),
+        signer_evidence_incomplete=incomplete,
     )
