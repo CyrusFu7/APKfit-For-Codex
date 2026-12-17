@@ -42,8 +42,7 @@ no reason given. The usual causes are boring and checkable:
 
 - the APK needs a newer Android than the phone has (`minSdk` too high),
 - the APK has native code for the wrong CPU (`arm64-v8a` vs `x86`),
-- the new build was signed with a different key than the installed one
-  (Android silently refuses the update),
+- the certificate fingerprints differ and key rotation needs review,
 - the new build has a lower `versionCode` (downgrade blocked).
 
 Existing tools either need the full Android SDK (`apkanalyzer`,
@@ -100,28 +99,25 @@ $ apkfit check YunGet-2.7.44-arm64-v8a.apk --api 31 --abi x86
 apkfit compare old.apk new.apk
 ```
 
-Android allows an in-place update only when the package name matches,
-the `versionCode` does not go backwards, and the signing certificate is
-identical. apkfit checks all three:
+Use `apkfit compare old.apk new.apk --format json` to read
+`verdict.status`. Only `compatible` sets `verdict.ok` to `true`.
+
+| Status | Exit | Meaning |
+| --- | --- | --- |
+| `compatible` | 0 | Same package, equal or higher `versionCode`, and one matching certificate fingerprint per APK. |
+| `incompatible` | 1 | Different package names or a lower `versionCode`. These take priority over missing evidence. |
+| `unknown` | 3 | A package name, version code or certificate is unavailable, the fingerprints differ, or an APK has multiple distinct fingerprints. |
+
+A higher `minSdk` adds a warning. apkfit compares extracted fingerprints.
+It cannot verify APK signatures or signing key rotation. Check the signing
+history before acting on a fingerprint difference.
+
+Verdict excerpt from a comparison of two synthetic APKs with different fingerprints:
 
 ```text
-$ apkfit compare pods-manager-v1.0.apk pods-manager-v1.1.apk
-
-✅ Verdict: Installs over the old version
+❓ Verdict: Cannot confirm whether the update will install
   Why:
-    - same package, versionCode not lower, same signing key
-```
-
-A signature mismatch is the classic silent failure — apkfit names it:
-
-```text
-$ apkfit compare old.apk new.apk
-
-❌ Verdict: Won't install over the old version
-  Why:
-    - signed with a different key (certificate SHA-256 differs) -- Android
-      will refuse with 'App not installed'. Uninstall the old version first
-      (your app data will be lost), or rebuild with the original key.
+    - certificate fingerprints differ and apkfit cannot verify signing key rotation
 ```
 
 ### `info` — plain-language summary of one APK
@@ -152,15 +148,18 @@ apkfit check app.apk --api 31 --format json     # JSON for scripts and CI
 | `0` | Verdict OK (installs / compatible) |
 | `1` | Verdict not OK (won't install / incompatible) |
 | `2` | Usage or file error (missing file, not an APK, corrupt `AndroidManifest.xml`, …) |
+| `3` | Upgrade compatibility unknown (`compare` only) |
 
 If the binary `AndroidManifest.xml` header declares a size different from
 the actual manifest length, apkfit exits with code `2` without printing
 a verdict.
 
-Example CI gate:
+To gate updates in CI, allow only exit code `0`. Scripts that previously
+handled only codes `0`–`2` should flag `3` for review.
 
 ```yaml
 - run: apkfit check build/app.apk --api 31 --abi arm64-v8a
+- run: apkfit compare previous.apk build/app.apk --format json
 ```
 
 ## What apkfit checks
@@ -169,7 +168,7 @@ Example CI gate:
 | --- | --- |
 | `minSdk` vs phone API level | `AndroidManifest.xml` |
 | Native ABIs vs phone ABI | `lib/<abi>/` entries |
-| Same package / versionCode / signing certificate | manifest + certificate SHA-256 |
+| Package match / version downgrade / certificate fingerprints | manifest + certificate SHA-256 |
 | Warnings: debuggable build, cleartext traffic, old `targetSdk`, sensitive permissions | manifest |
 
 Certificates are read from the v2/v3 APK Signing Block when present,

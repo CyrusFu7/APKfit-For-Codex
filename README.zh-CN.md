@@ -37,7 +37,7 @@ $ apkfit check MusicSquare-1.0.apk --api 31 --abi arm64-v8a --lang zh
 
 - APK 要求的安卓版本比手机高（`minSdk` 太高）；
 - APK 的原生代码是给别的 CPU 准备的（`arm64-v8a` 还是 `x86`）；
-- 新版本用的签名和手机上装的旧版本不一样（安卓会悄悄拒绝更新）；
+- 新旧版本的证书指纹不同，需要核实是否发生过密钥轮换；
 - 新版本的 `versionCode` 反而更低（安卓不允许降级）。
 
 现有的工具要么需要完整的 Android SDK（`apkanalyzer`、`apksigner`），
@@ -92,26 +92,24 @@ $ apkfit check YunGet-2.7.44-arm64-v8a.apk --api 31 --abi x86
 apkfit compare old.apk new.apk
 ```
 
-安卓允许原地更新的条件很严格：包名相同、`versionCode` 不能倒退、
-签名证书必须完全一致。apkfit 三项都查：
+运行 `apkfit compare old.apk new.apk --format json`，通过 `verdict.status`
+读取判断结果。只有 `compatible` 对应的 `verdict.ok` 为 `true`。
+
+| 状态 | 退出码 | 含义 |
+| --- | --- | --- |
+| `compatible` | 0 | 包名相同，`versionCode` 没有倒退，两个 APK 各自提取到的证书指纹去重后都只有一个，且相互匹配。 |
+| `incompatible` | 1 | 包名明确不同或 `versionCode` 倒退。即使其他证据缺失，这些条件也优先。 |
+| `unknown` | 3 | 缺少包名、版本号或证书，两个 APK 的证书指纹不同，或单个 APK 有多个不同的指纹。 |
+
+新版 `minSdk` 提高时会显示提醒。apkfit 只比较提取到的证书指纹，
+无法验证 APK 签名或签名密钥轮换。遇到指纹差异时，请先核实签名历史。
+
+以下结论节选自两个证书指纹不同的合成 APK 的实际对比结果。
 
 ```text
-$ apkfit compare pods-manager-v1.0.apk pods-manager-v1.1.apk
-
-✅ 结论: 可以直接覆盖安装到旧版本上
+❓ 结论: 无法确认能否覆盖安装
   原因:
-    - 包名相同、版本号没有倒退、签名一致
-```
-
-签名不一致是最常见的“悄悄失败”，apkfit 会直接点出来：
-
-```text
-$ apkfit compare old.apk new.apk
-
-❌ 结论: 无法覆盖安装到旧版本上
-  原因:
-    - 签名不一致（证书 SHA-256 不同），安卓会报“应用未安装”。请先卸载
-      旧版本（应用数据会丢失），或者用原来的密钥重新打包。
+    - 证书指纹不同，apkfit 无法验证签名密钥轮换
 ```
 
 ### `info` —— 一个 APK 的大白话摘要
@@ -142,14 +140,17 @@ apkfit check app.apk --api 31 --format json     # 给脚本和 CI 用的 JSON
 | `0` | 结论通过（能装 / 兼容） |
 | `1` | 结论不通过（装不上 / 不兼容） |
 | `2` | 用法或文件错误（文件不存在、不是 APK、AndroidManifest.xml 已损坏……） |
+| `3` | 无法确认升级兼容性（仅 `compare`） |
 
 如果二进制 `AndroidManifest.xml` 文件头声明的长度与清单的实际长度不符，
 apkfit 会以退出码 `2` 结束，不输出判断结论。
 
-CI 里可以这样用：
+CI 只应在退出码为 `0` 时放行。原先只处理 `0` 到 `2` 的脚本，
+请增加对 `3` 的处理，提示人工核实。
 
 ```yaml
 - run: apkfit check build/app.apk --api 31 --abi arm64-v8a
+- run: apkfit compare previous.apk build/app.apk --format json
 ```
 
 ## apkfit 检查了什么
@@ -158,7 +159,7 @@ CI 里可以这样用：
 | --- | --- |
 | `minSdk` 对比手机 API 级别 | `AndroidManifest.xml` |
 | 原生架构对比手机 ABI | `lib/<abi>/` 目录 |
-| 包名 / versionCode / 签名证书是否一致 | 清单 + 证书 SHA-256 |
+| 包名是否相同 / versionCode 是否倒退 / 证书指纹是否匹配 | 清单 + 证书 SHA-256 |
 | 提醒：可调试版本、明文流量、过旧的 `targetSdk`、敏感权限 | 清单 |
 
 证书优先从 v2/v3 APK 签名块里读，没有的话回退到 v1 JAR 签名
