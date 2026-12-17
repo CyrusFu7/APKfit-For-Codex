@@ -184,7 +184,9 @@ def compare_upgrade(
         uncertainties.append(s["no_package"])
     if old.version_code is None or new.version_code is None:
         uncertainties.append(s["no_version_code"])
-    if not old.fingerprint or not new.fingerprint:
+    if old.signer_evidence_incomplete or new.signer_evidence_incomplete:
+        uncertainties.append(s["incomplete_signers"])
+    elif not old.fingerprint or not new.fingerprint:
         uncertainties.append(s["no_cert"])
     elif _ambiguous_certificate(old) or _ambiguous_certificate(new):
         uncertainties.append(s["multiple_certs"])

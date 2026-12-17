@@ -1,30 +1,43 @@
-"""Synthetic PKCS#7 data for certificate and CLI tests."""
-
-# A tiny hand-built PKCS#7 SignedData blob: ContentInfo -> [0] SignedData
-# -> certificates [0] -> one fake certificate SEQUENCE containing the
-# bytes "FAKECERT".  The DER is written by hand so the test does not
-# need any real signing tool.
-#
-# ContentInfo ::= SEQUENCE { OID, [0] SignedData }
-# SignedData  ::= SEQUENCE { version INTEGER, certs [0] { cert SEQUENCE } }
-# (real SignedData has more fields; the parser only looks for [0].)
-FAKE_CERT = b"FAKECERT"
+"""Synthetic DER structures, with dummy public bits and signatures only."""
 
 
-def _der_len(n: int) -> bytes:
-    if n < 128:
-        return bytes([n])
-    body = n.to_bytes((n.bit_length() + 7) // 8, "big")
-    return bytes([0x80 | len(body)]) + body
+def tlv(tag, body):
+    n = len(body)
+    size = n.to_bytes(max(1, (n.bit_length() + 7) // 8), "big")
+    if n >= 128:
+        size = bytes([0x80 | len(size)]) + size
+    return bytes([tag]) + size + body
 
 
-def _tlv(tag: int, content: bytes) -> bytes:
-    return bytes([tag]) + _der_len(len(content)) + content
+def seq(body):
+    return tlv(0x30, body)
 
 
-def fake_pkcs7(content: bytes = FAKE_CERT) -> bytes:
-    cert = _tlv(0x30, content)
-    certs = _tlv(0xA0, cert)
-    signed_data = _tlv(0x30, _tlv(0x02, b"\x01") + certs)
-    content_info = _tlv(0x30, _tlv(0x06, b"\x2a\x86\x48\x86\xf7\x0d\x01\x07\x02") + _tlv(0xA0, signed_data))
-    return content_info
+SIGNED_DATA = bytes.fromhex("06092a864886f70d010702")
+DATA = bytes.fromhex("06092a864886f70d010701")
+VERSION = tlv(2, b"\x01")
+ALGORITHM = seq(bytes.fromhex("06092a864886f70d0101010500"))
+DIGEST = seq(bytes.fromhex("06096086480165030402010500"))
+ISSUER = seq(tlv(0x31, seq(bytes.fromhex("0603550403") + tlv(12, b"Test"))))
+PUBLIC_KEY = seq(ALGORITHM + tlv(3, b"\x00dummy"))
+
+
+def certificate(content=b"FAKECERT", serial=1, issuer=ISSUER):
+    validity = seq(tlv(23, b"240101000000Z") + tlv(23, b"300101000000Z"))
+    tbs = seq(tlv(2, bytes([serial])) + ALGORITHM + issuer + validity + ISSUER + PUBLIC_KEY)
+    return seq(tbs + ALGORITHM + tlv(3, b"\x00" + content))
+
+
+def signer(serial=1, issuer=ISSUER):
+    sid = seq(issuer + tlv(2, bytes([serial])))
+    return seq(VERSION + sid + DIGEST + ALGORITHM + tlv(4, b"dummy"))
+
+
+def fake_pkcs7(content=b"FAKECERT", *, certs=None, signers=None):
+    if certs is None:
+        certs = [certificate(content)]
+    if signers is None:
+        signers = [signer()]
+    signed = seq(VERSION + tlv(0x31, DIGEST) + seq(DATA) +
+                 tlv(0xA0, b"".join(certs)) + tlv(0x31, b"".join(signers)))
+    return seq(SIGNED_DATA + tlv(0xA0, signed))

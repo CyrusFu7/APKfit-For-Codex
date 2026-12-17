@@ -159,6 +159,10 @@ def test_compare_multiple_certificates_even_when_primary_matches(tmp_path):
     payload = json.loads(result.stdout)
     assert payload["old"]["certificate_sha256"]
     assert payload["old"]["certificate_sha256"] == payload["new"]["certificate_sha256"]
+    signers = payload["new"]["certificate_sha256_by_scheme"]["v1"]
+    assert len(signers) == 2
+    assert payload["new"]["certificate_sha256"] == signers[0]
+    assert ", ".join(signers) in run_cli("info", new).stdout
     assert payload["verdict"]["status"] == "unknown"
     assert payload["verdict"]["ok"] is False
     assert "multiple" in payload["verdict"]["reasons"][0]
@@ -205,3 +209,19 @@ def test_bad_archive_exits_2(tmp_path, damage, lang):
     assert result.stdout == ""
     assert "Traceback" not in result.stderr
     assert ("无法读取" if lang == "zh" else "cannot read") in result.stderr
+
+
+@pytest.mark.parametrize("lang, detail", [("en", "incomplete"), ("zh", "不完整")])
+def test_compare_unresolved_signer_is_unknown(tmp_path, lang, detail):
+    old = _write_apk(tmp_path / "old.apk", 2, fake_pkcs7())
+    new = _write_apk(tmp_path / "new.apk", 3, fake_pkcs7())
+    with zipfile.ZipFile(new, "a") as apk:
+        apk.writestr("META-INF/SECOND.RSA", b"unreadable")
+    result = run_cli("compare", old, new, "--format", "json", "--lang", lang)
+    assert result.returncode == 3
+    payload = json.loads(result.stdout)
+    assert payload["new"]["signer_evidence_incomplete"] is True
+    assert payload["old"]["signer_evidence_incomplete"] is False
+    assert payload["verdict"]["status"] == "unknown"
+    assert detail in payload["verdict"]["reasons"][0]
+    assert detail in run_cli("info", new, "--lang", lang).stdout
