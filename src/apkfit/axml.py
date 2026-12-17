@@ -240,6 +240,7 @@ def parse_manifest(data: bytes) -> dict:
         "min_sdk": None,
         "target_sdk": None,
         "permissions": [],
+        "permission_limits": {},
         "debuggable": None,
         "uses_cleartext_traffic": None,
     }
@@ -283,6 +284,36 @@ def parse_manifest(data: bytes) -> dict:
     if sum(map(len, out["permissions"])) > MAX_PERMISSION_CHARS:
         raise AxmlError("permission name character limit exceeded")
     return out
+
+
+def _record_permission(
+    out: dict, name: str, min_api: int | None, max_sdk: int | None
+) -> None:
+    """Record a permission once (order-preserving) and merge its limits.
+
+    A permission declared twice applies on an API level if *any*
+    declaration applies there, so limits merge outward: the lowest
+    min_api and the highest max_sdk win, and an unbounded declaration
+    removes that bound entirely.
+    """
+    if name not in out["permissions"]:
+        out["permissions"].append(name)
+    limits = out["permission_limits"]
+    if name in limits:
+        old_min, old_max = limits[name]
+        merged_min = (
+            None
+            if old_min is None or min_api is None
+            else min(old_min, min_api)
+        )
+        merged_max = (
+            None
+            if old_max is None or max_sdk is None
+            else max(old_max, max_sdk)
+        )
+        limits[name] = (merged_min, merged_max)
+    else:
+        limits[name] = (min_api, max_sdk)
 
 
 def _read_element(
@@ -341,10 +372,14 @@ def _read_element(
         out["target_sdk"] = (
             target_sdk if isinstance(target_sdk, int) else None
         )
-    elif tag == "uses-permission":
+    elif tag in ("uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m"):
         name = get("name", ANDROID_NS)
         if isinstance(name, str) and name:
-            out["permissions"].append(name)
+            # uses-permission-sdk-23/m only applies on API 23 and up.
+            min_api = 23 if tag != "uses-permission" else None
+            max_sdk = get("maxSdkVersion", ANDROID_NS)
+            max_sdk = max_sdk if isinstance(max_sdk, int) else None
+            _record_permission(out, name, min_api, max_sdk)
     elif tag == "application":
         dbg = get("debuggable", ANDROID_NS)
         out["debuggable"] = dbg if isinstance(dbg, bool) else None

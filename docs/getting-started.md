@@ -36,7 +36,9 @@ apkfit check app.apk --api 31 --abi arm64-v8a
 ```
 
 You get a verdict plus the reasons. Exit code `0` means "should install",
-`1` means "won't install".
+`1` means "won't install", and `3` means apkfit could not confirm — for
+example when the manifest has no `minSdk`, or when the APK has native code
+but no `--abi` was given.
 
 ## 4. Check whether an update installs over the old version
 
@@ -70,12 +72,15 @@ apkfit check app.apk --api 31 --lang zh
 ## 6. Use it in CI
 
 With both builds available, use the exit code to gate a release.
-Only `0` passes. Code `1` indicates a failed check and `2` a usage or file
-error. Handle the new `compare` code `3` separately for manual review.
+Only `0` passes. Code `1` indicates a failed check, `2` a usage or file
+error, and `3` an unknown result that needs a human look.
 
-In JSON, `compare` adds `verdict.status` with the value `compatible` (0),
-`incompatible` (1) or `unknown` (3). Only `compatible` sets `verdict.ok`
-to `true`. A file error produces no verdict.
+In JSON, both `check` and `compare` add `verdict.status` with the value
+`compatible` (0), `incompatible` (1) or `unknown` (3). Only `compatible`
+sets `verdict.ok` to `true`. A file error produces no verdict. A `check`
+verdict also carries an `unchecked` list: items apkfit could not check,
+such as a missing `targetSdk` or an APK with no native code, are listed
+there instead of being called "all checks passed".
 
 ```yaml
 - run: apkfit check build/app.apk --api 31 --abi arm64-v8a
@@ -89,6 +94,13 @@ to `true`. A file error produces no verdict.
   normal phone anyway.
 - **Minimum Android: unknown** — the manifest is missing the SDK info.
   apkfit skips that check instead of guessing.
+- **ABI: unknown** — the APK has native code but no `--abi` was given,
+  or the phone ABI is one apkfit has no compatibility data for (like
+  `riscv64`). Give `--abi` and retry.
+- **Target Android: unknown** — the manifest has no `targetSdk`, so
+  apkfit cannot apply the Android 14/15 install floor. The verdict stays
+  `compatible` only when everything else checks out, and the missing
+  item is listed under "Not checked".
 
 ## Next steps
 

@@ -54,6 +54,11 @@ class ApkInfo:
     min_sdk: int | None = None
     target_sdk: int | None = None
     permissions: list[str] = field(default_factory=list)
+    # name -> (min_api, max_sdk): the API range each permission is
+    # actually requested on. min_api is 23 for uses-permission-sdk-23/m
+    # entries; max_sdk comes from android:maxSdkVersion. None means
+    # unbounded on that side.
+    permission_limits: dict = field(default_factory=dict)
     abis: list[str] = field(default_factory=list)
     debuggable: bool | None = None
     uses_cleartext_traffic: bool | None = None
@@ -76,6 +81,10 @@ class ApkInfo:
             "min_sdk": self.min_sdk,
             "target_sdk": self.target_sdk,
             "permissions": self.permissions,
+            "permission_limits": {
+                name: list(limits)
+                for name, limits in self.permission_limits.items()
+            },
             "abis": self.abis,
             "debuggable": self.debuggable,
             "uses_cleartext_traffic": self.uses_cleartext_traffic,
@@ -101,11 +110,13 @@ def inspect_apk(path: str) -> ApkInfo:
         manifest = parse_manifest(
             apk.read_entry(entry, archive.MAX_MANIFEST_BYTES, "AndroidManifest.xml")
         )
-        abis = sorted({
-            item.filename.split("/", 2)[1]
-            for item in apk.zip.infolist()
-            if item.filename.startswith("lib/") and "/" in item.filename[4:]
-        })
+        abis = set()
+        for item in apk.zip.infolist():
+            if item.filename.startswith("lib/") and "/" in item.filename[4:]:
+                abi = item.filename.split("/", 2)[1]
+                if abi:  # "lib//foo.so" would give an empty ABI name
+                    abis.add(abi)
+        abis = sorted(abis)
         fingerprints, incomplete = signing_evidence(apk)
     return ApkInfo(
         path=path,
@@ -116,6 +127,7 @@ def inspect_apk(path: str) -> ApkInfo:
         min_sdk=manifest["min_sdk"],
         target_sdk=manifest["target_sdk"],
         permissions=manifest["permissions"],
+        permission_limits=manifest["permission_limits"],
         abis=abis,
         debuggable=manifest["debuggable"],
         uses_cleartext_traffic=manifest["uses_cleartext_traffic"],

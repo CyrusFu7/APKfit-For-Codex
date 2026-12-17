@@ -216,3 +216,75 @@ def test_manifest_expansion_budget(monkeypatch, budget):
     monkeypatch.setattr(axml, budget, 1)
     with pytest.raises(AxmlError, match="limit"):
         parse_manifest(sample_manifest())
+
+
+# ---- APK-05：权限解析 ----
+
+def test_duplicate_permissions_are_deduplicated():
+    b = ManifestBuilder()
+    b.element("manifest", [("", "package", "com.example.dup")])
+    b.element(
+        "uses-permission",
+        [(ANDROID_NS, "name", "android.permission.CAMERA")],
+    )
+    b.element(
+        "uses-permission",
+        [(ANDROID_NS, "name", "android.permission.CAMERA")],
+    )
+    info = parse_manifest(b.build())
+    assert info["permissions"] == ["android.permission.CAMERA"]
+
+
+def test_uses_permission_sdk_23_is_collected():
+    b = ManifestBuilder()
+    b.element("manifest", [("", "package", "com.example.sdk23")])
+    b.element(
+        "uses-permission-sdk-23",
+        [(ANDROID_NS, "name", "android.permission.CAMERA")],
+    )
+    b.element(
+        "uses-permission-sdk-m",
+        [(ANDROID_NS, "name", "android.permission.RECORD_AUDIO")],
+    )
+    info = parse_manifest(b.build())
+    assert info["permissions"] == [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+    ]
+    assert info["permission_limits"]["android.permission.CAMERA"] == (23, None)
+    assert info["permission_limits"]["android.permission.RECORD_AUDIO"] == (23, None)
+
+
+def test_permission_max_sdk_is_recorded():
+    b = ManifestBuilder()
+    b.element("manifest", [("", "package", "com.example.maxsdk")])
+    b.element(
+        "uses-permission",
+        [
+            (ANDROID_NS, "name", "android.permission.CAMERA"),
+            (ANDROID_NS, "maxSdkVersion", 32),
+        ],
+    )
+    info = parse_manifest(b.build())
+    assert info["permission_limits"]["android.permission.CAMERA"] == (None, 32)
+
+
+def test_permission_limits_merge_across_declarations():
+    b = ManifestBuilder()
+    b.element("manifest", [("", "package", "com.example.merge")])
+    b.element(
+        "uses-permission",
+        [
+            (ANDROID_NS, "name", "android.permission.CAMERA"),
+            (ANDROID_NS, "maxSdkVersion", 32),
+        ],
+    )
+    b.element(
+        "uses-permission",
+        [(ANDROID_NS, "name", "android.permission.CAMERA")],
+    )
+    info = parse_manifest(b.build())
+    assert info["permissions"] == ["android.permission.CAMERA"]
+    # One declaration has no maxSdkVersion, so the permission can apply
+    # on any API level.
+    assert info["permission_limits"]["android.permission.CAMERA"] == (None, None)

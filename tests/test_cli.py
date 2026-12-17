@@ -225,3 +225,133 @@ def test_compare_unresolved_signer_is_unknown(tmp_path, lang, detail):
     assert payload["verdict"]["status"] == "unknown"
     assert detail in payload["verdict"]["reasons"][0]
     assert detail in run_cli("info", new, "--lang", lang).stdout
+
+
+# -- APK-05: tri-state check, ABI table, CLI validation ---------------
+
+def _write_apk_with_lib(path, abi, *, min_sdk=26, target_sdk=34):
+    builder = ManifestBuilder()
+    builder.element(
+        "manifest",
+        [
+            ("", "package", "com.example.demo"),
+            (ANDROID_NS, "versionCode", 3),
+        ],
+    )
+    builder.element(
+        "uses-sdk",
+        [
+            (ANDROID_NS, "minSdkVersion", min_sdk),
+            (ANDROID_NS, "targetSdkVersion", target_sdk),
+        ],
+    )
+    with zipfile.ZipFile(path, "w") as apk:
+        apk.writestr("AndroidManifest.xml", builder.build())
+        apk.writestr(f"lib/{abi}/libdemo.so", b"\x7fELF fake")
+    return str(path)
+
+
+def test_check_32bit_only_apk_on_64bit_phone_ok(tmp_path):
+    # F1: a 32-bit-only APK installs on a 64-bit phone (32-bit mode).
+    path = _write_apk_with_lib(tmp_path / "arm32only.apk", "armeabi-v7a")
+    result = run_cli("check", path, "--api", "31", "--abi", "arm64-v8a")
+    assert result.returncode == 0
+    assert "Should install" in result.stdout
+
+
+def test_check_32bit_only_apk_on_x86_phone_fails(tmp_path):
+    path = _write_apk_with_lib(tmp_path / "arm32only.apk", "armeabi-v7a")
+    result = run_cli("check", path, "--api", "31", "--abi", "x86")
+    assert result.returncode == 1
+    assert "Won't install" in result.stdout
+
+
+def test_check_target_sdk_blocked_cli(tmp_path):
+    path = _write_apk_with_lib(
+        tmp_path / "oldtarget.apk", "arm64-v8a", min_sdk=21, target_sdk=22
+    )
+    result = run_cli("check", path, "--api", "35", "--abi", "arm64-v8a")
+    assert result.returncode == 1
+    assert "Won't install" in result.stdout
+
+
+@pytest.mark.parametrize("api", ["0", "37", "999", "-1", "abc"])
+def test_check_rejects_out_of_range_api(tmp_path, api):
+    path = tmp_path / "demo.apk"
+    with zipfile.ZipFile(path, "w") as apk:
+        apk.writestr("AndroidManifest.xml", sample_manifest())
+    result = run_cli("check", str(path), "--api", api)
+    assert result.returncode == 2
+    assert "API level" in result.stderr
+
+
+@pytest.mark.parametrize("abi", ["arm64", "banana", "ARM"])
+def test_check_rejects_unknown_abi(tmp_path, abi):
+    path = tmp_path / "demo.apk"
+    with zipfile.ZipFile(path, "w") as apk:
+        apk.writestr("AndroidManifest.xml", sample_manifest())
+    result = run_cli("check", str(path), "--api", "31", "--abi", abi)
+    assert result.returncode == 2
+    assert "ABI" in result.stderr
+
+
+def test_check_abi_is_case_insensitive(tmp_path):
+    path = _write_apk_with_lib(tmp_path / "arm64.apk", "arm64-v8a")
+    result = run_cli("check", path, "--api", "31", "--abi", "ARM64-V8A")
+    assert result.returncode == 0
+    assert "Should install" in result.stdout
+
+
+def test_check_unknown_abi_is_unknown(tmp_path):
+    path = _write_apk_with_lib(tmp_path / "arm32only.apk", "armeabi-v7a")
+    result = run_cli("check", path, "--api", "31", "--abi", "riscv64")
+    assert result.returncode == 3
+    payload = json.loads(
+        run_cli(
+            "check", path, "--api", "31", "--abi", "riscv64", "--format", "json"
+        ).stdout
+    )
+    assert payload["verdict"]["status"] == "unknown"
+
+
+def test_check_unknown_json(tmp_path):
+    # A manifest without <uses-sdk>: minSdk and targetSdk are both unknown.
+    builder = ManifestBuilder()
+    builder.element(
+        "manifest",
+        [
+            ("", "package", "com.example.demo"),
+            (ANDROID_NS, "versionCode", 3),
+        ],
+    )
+    path = tmp_path / "nomin.apk"
+    with zipfile.ZipFile(path, "w") as apk:
+        apk.writestr("AndroidManifest.xml", builder.build())
+    result = run_cli("check", str(path), "--api", "31", "--abi", "arm64-v8a",
+                     "--format", "json")
+    assert result.returncode == 3
+    payload = json.loads(result.stdout)
+    assert payload["verdict"]["status"] == "unknown"
+    assert payload["verdict"]["ok"] is False
+    assert payload["verdict"]["reasons"]
+    assert "targetSdk" in " ".join(payload["verdict"]["unchecked"])
+
+
+@pytest.mark.parametrize("lang, heading", [("en", "Not checked"), ("zh", "未检查")])
+def test_check_text_shows_not_checked(tmp_path, lang, heading):
+    builder = ManifestBuilder()
+    builder.element(
+        "manifest",
+        [
+            ("", "package", "com.example.demo"),
+            (ANDROID_NS, "versionCode", 3),
+        ],
+    )
+    path = tmp_path / "nomin.apk"
+    with zipfile.ZipFile(path, "w") as apk:
+        apk.writestr("AndroidManifest.xml", builder.build())
+    result = run_cli(
+        "check", str(path), "--api", "31", "--abi", "arm64-v8a", "--lang", lang
+    )
+    assert result.returncode == 3
+    assert heading in result.stdout
