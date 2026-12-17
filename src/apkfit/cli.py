@@ -22,7 +22,6 @@ import sys
 
 from . import __version__
 from .apk import api_to_version, inspect_apk
-from .axml import AxmlError
 from .i18n import get as strings_for
 from .verdict import UpgradeVerdict, check_install, compare_upgrade
 
@@ -81,19 +80,17 @@ def _emit(payload: dict, fmt: str) -> None:
     # text output is printed by the caller before this is reached.
 
 
-def _inspect_or_die(path: str):
+def _inspect_or_die(path: str, lang: str):
     try:
         return inspect_apk(path)
-    except FileNotFoundError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        raise SystemExit(2)
-    except (OSError, ValueError, AxmlError) as exc:
-        print(f"error: cannot read {path}: {exc}", file=sys.stderr)
-        raise SystemExit(2)
+    except (OSError, ValueError) as exc:
+        message = strings_for(lang)["cannot_read"].format(path=path, reason=exc)
+        print(message, file=sys.stderr)
+        raise SystemExit(2) from exc
 
 
 def cmd_info(args) -> int:
-    info = _inspect_or_die(args.apk)
+    info = _inspect_or_die(args.apk, args.lang)
     if args.format == "json":
         print(json.dumps(info.to_dict(), indent=2, ensure_ascii=False))
     else:
@@ -102,7 +99,7 @@ def cmd_info(args) -> int:
 
 
 def cmd_check(args) -> int:
-    info = _inspect_or_die(args.apk)
+    info = _inspect_or_die(args.apk, args.lang)
     verdict = check_install(info, args.api, args.abi, args.lang)
     if args.format == "json":
         payload = info.to_dict()
@@ -117,8 +114,8 @@ def cmd_check(args) -> int:
 
 
 def cmd_compare(args) -> int:
-    old = _inspect_or_die(args.old)
-    new = _inspect_or_die(args.new)
+    old = _inspect_or_die(args.old, args.lang)
+    new = _inspect_or_die(args.new, args.lang)
     verdict = compare_upgrade(old, new, args.lang)
     if args.format == "json":
         payload = {

@@ -207,3 +207,12 @@ def test_string_index_out_of_range_is_rejected():
     bad = _with_u32(data, manifest_off + 20, 0x0000FFFF)
     with pytest.raises(AxmlError):
         parse_manifest(bad)
+
+
+@pytest.mark.parametrize("budget", ["MAX_POOL_STRINGS", "MAX_POOL_CHARS", "MAX_PERMISSION_CHARS"])
+def test_manifest_expansion_budget(monkeypatch, budget):
+    from apkfit import axml
+
+    monkeypatch.setattr(axml, budget, 1)
+    with pytest.raises(AxmlError, match="limit"):
+        parse_manifest(sample_manifest())

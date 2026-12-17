@@ -7,11 +7,11 @@ never uploaded anywhere, and no Android SDK is needed.
 from __future__ import annotations
 
 import os
-import zipfile
 from dataclasses import dataclass, field
 
+from . import archive
 from .axml import AxmlError, parse_manifest
-from .certs import certificate_fingerprints, primary_fingerprint
+from .certs import archive_fingerprints, primary_fingerprint
 
 # Android API level -> the Android version users see (for plain-language
 # messages). Only levels apkfit is likely to meet are listed; unknown
@@ -85,25 +85,28 @@ class ApkInfo:
 def inspect_apk(path: str) -> ApkInfo:
     """Read ``path`` (an .apk file) and return its facts.
 
-    Raises FileNotFoundError, zipfile.BadZipFile, or AxmlError when the
+    Raises OSError or ValueError (including AxmlError) when the
     file cannot be read as an APK.
     """
     if not os.path.isfile(path):
         raise FileNotFoundError(f"no such file: {path}")
-    size = os.path.getsize(path)
-    with zipfile.ZipFile(path) as zf:
-        names = zf.namelist()
-        if "AndroidManifest.xml" not in names:
-            raise AxmlError("not an APK: AndroidManifest.xml is missing")
-        manifest = parse_manifest(zf.read("AndroidManifest.xml"))
-        # Native libraries live under lib/<abi>/ -- collect the ABIs.
-        abis = sorted(
-            {name.split("/")[1] for name in names if name.startswith("lib/") and "/" in name[4:]}
+    with archive.open_archive(path) as apk:
+        try:
+            entry = apk.zip.getinfo("AndroidManifest.xml")
+        except KeyError as exc:
+            raise AxmlError("not an APK: AndroidManifest.xml is missing") from exc
+        manifest = parse_manifest(
+            apk.read_entry(entry, archive.MAX_MANIFEST_BYTES, "AndroidManifest.xml")
         )
-    fingerprints = certificate_fingerprints(path)
+        abis = sorted({
+            item.filename.split("/", 2)[1]
+            for item in apk.zip.infolist()
+            if item.filename.startswith("lib/") and "/" in item.filename[4:]
+        })
+        fingerprints = archive_fingerprints(apk)
     return ApkInfo(
         path=path,
-        size_bytes=size,
+        size_bytes=apk.size,
         package=manifest["package"],
         version_code=manifest["version_code"],
         version_name=manifest["version_name"],
