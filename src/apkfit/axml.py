@@ -50,6 +50,11 @@ ANDROID_NS = "http://schemas.android.com/apk/res/android"
 # A "no value" marker used by AXML for missing indexes.
 NO_ENTRY = 0xFFFFFFFF
 
+# Reused offsets and permission references can expand far beyond the XML bytes.
+MAX_POOL_STRINGS = 262_144
+MAX_POOL_CHARS = 8 * 1024 * 1024
+MAX_PERMISSION_CHARS = 1024 * 1024
+
 
 class AxmlError(ValueError):
     """Raised when the bytes are not a valid binary AndroidManifest."""
@@ -115,13 +120,18 @@ class StringPool:
         if strings_start > chunk_size:
             raise AxmlError("string pool strings_start is outside its chunk")
         strings_base = chunk_off + strings_start
+        if count > MAX_POOL_STRINGS:
+            raise AxmlError("string pool entry limit exceeded")
+        chars = 0
         for i in range(count):
             rel = _u32(data, offsets_base + 4 * i, "string offset")
             if strings_base + rel > chunk_end:
                 raise AxmlError(f"string {i} offset is outside the string pool")
-            self.strings.append(
-                self._read_string(data, strings_base + rel, chunk_end, is_utf8)
-            )
+            value = self._read_string(data, strings_base + rel, chunk_end, is_utf8)
+            chars += len(value)
+            if chars > MAX_POOL_CHARS:
+                raise AxmlError("decoded string pool character limit exceeded")
+            self.strings.append(value)
 
     @staticmethod
     def _read_string(data: bytes, off: int, limit: int, is_utf8: bool) -> str:
@@ -270,6 +280,8 @@ def parse_manifest(data: bytes) -> dict:
 
     if pool is None:
         raise AxmlError("no string pool found in AndroidManifest.xml")
+    if sum(map(len, out["permissions"])) > MAX_PERMISSION_CHARS:
+        raise AxmlError("permission name character limit exceeded")
     return out
 
 

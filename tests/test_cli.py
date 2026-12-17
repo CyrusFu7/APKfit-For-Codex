@@ -183,3 +183,25 @@ def test_compare_missing_file_is_still_an_error(tmp_path):
     assert result.returncode == 2
     assert result.stdout == ""
     assert result.stderr
+
+
+@pytest.mark.parametrize("damage", ["nonzip", "truncated", "bad_crc", "bad_deflate"])
+@pytest.mark.parametrize("lang", ["en", "zh"])
+def test_bad_archive_exits_2(tmp_path, damage, lang):
+    path = tmp_path / "damaged.apk"
+    method = zipfile.ZIP_DEFLATED if damage == "bad_deflate" else zipfile.ZIP_STORED
+    with zipfile.ZipFile(path, "w", compression=method) as apk:
+        apk.writestr("AndroidManifest.xml", sample_manifest())
+    data = bytearray(path.read_bytes())
+    if damage == "nonzip":
+        data = b"plain text"
+    elif damage == "truncated":
+        data = data[:-12]
+    else:
+        data[30 + len("AndroidManifest.xml")] ^= 0xFF
+    path.write_bytes(data)
+    result = run_cli("info", str(path), "--format", "json", "--lang", lang)
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "Traceback" not in result.stderr
+    assert ("无法读取" if lang == "zh" else "cannot read") in result.stderr

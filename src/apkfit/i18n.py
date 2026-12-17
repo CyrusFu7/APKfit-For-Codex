@@ -8,6 +8,7 @@ from __future__ import annotations
 
 STRINGS = {
     "en": {
+        "cannot_read": "error: cannot read {path}: {reason}",
         "installs": "Should install on this phone",
         "wont_install": "Won't install on this phone",
         "installs_over": "Should install over the old version",
@@ -47,6 +48,7 @@ STRINGS = {
         "warnings": "Warnings",
     },
     "zh": {
+        "cannot_read": "错误：无法读取 {path}，原因：{reason}",
         "installs": "可以在这台手机上安装",
         "wont_install": "无法在这台手机上安装",
         "installs_over": "预计可以覆盖安装到旧版本上",

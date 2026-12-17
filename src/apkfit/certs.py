@@ -8,8 +8,8 @@ needs the certificate fingerprint of each APK.  Two places can hold it:
   DER bytes; apkfit hashes those exact bytes with SHA-256.
 * **v2 / v3 signing block:** a block just before the ZIP central
   directory, identified by the magic ``APK Sig Block 42``.  Each signer
-  entry carries length-prefixed certificate blobs; the first one is
-  hashed the same way.
+  entry carries length-prefixed certificate blobs; the extracted blobs
+  are hashed the same way.
 
 Only the certificate *bytes* are hashed -- never a private key, and no
 file is ever uploaded anywhere.  Everything runs locally.
@@ -18,8 +18,11 @@ file is ever uploaded anywhere.  Everything runs locally.
 from __future__ import annotations
 
 import hashlib
+import io
 import struct
-import zipfile
+from typing import BinaryIO, Iterator
+
+from . import archive
 
 SIGNING_BLOCK_MAGIC = b"APK Sig Block 42"
 ID_V2_SIGNATURE = 0x7109871A
@@ -149,163 +152,124 @@ def _raw_tlv(data: bytes, content_start: int, content_end: int) -> bytes:
 # APK Signing Block (v2 / v3)
 # ---------------------------------------------------------------------------
 
-def _read_u64(data: bytes, off: int) -> int:
-    return struct.unpack_from("<Q", data, off)[0]
+# Pair lengths are uint64. Sequences inside v2/v3 pairs use uint32 lengths.
+_PAIR_SIZE = struct.Struct("<Q")
+_FIELD_SIZE = struct.Struct("<I")
+# Avoid turning a bounded block into millions of tiny Python objects.
+MAX_BLOCK_RECORDS = 1024
 
 
-def _read_u32(data: bytes, off: int) -> int:
-    return struct.unpack_from("<I", data, off)[0]
+def _field(data: memoryview, off: int, size: struct.Struct) -> tuple[memoryview, int]:
+    if off + size.size > len(data):
+        raise ValueError("truncated APK signing block length")
+    length, = size.unpack_from(data, off)
+    start = off + size.size
+    end = start + length
+    if end > len(data):
+        raise ValueError("APK signing block field extends past its container")
+    return data[start:end], end
 
 
-def _length_prefixed(data: bytes, off: int, end: int) -> tuple[bytes, int]:
-    """Read one ``uint64 length + bytes`` field. Returns (bytes, new offset)."""
-    if off + 8 > end:
-        raise ValueError("length-prefixed field runs past the end")
-    length = _read_u64(data, off)
-    start = off + 8
-    if start + length > end:
-        raise ValueError("length-prefixed field runs past the end")
-    return data[start : start + length], start + length
+def _sequence(data: memoryview, size: struct.Struct = _FIELD_SIZE) -> Iterator[memoryview]:
+    off = 0
+    for _ in range(MAX_BLOCK_RECORDS):
+        if off == len(data):
+            return
+        item, off = _field(data, off, size)
+        yield item
+    if off != len(data):
+        raise ValueError("too many APK signing block records")
 
 
-def signing_block_certs(apk_bytes: bytes) -> list[bytes]:
-    """Extract signer certificates from the APK Signing Block (v2/v3).
-
-    Returns a list of DER certificate blobs (may be empty when the APK
-    is only v1-signed).  Only the certificate bytes are returned.
-    """
-    certs: list[bytes] = []
-    # Find the End Of Central Directory record: it ends the file and
-    # starts with PK\x05\x06. Search backwards from the end.
-    eocd = apk_bytes.rfind(b"PK\x05\x06")
-    if eocd < 0 or eocd + 22 > len(apk_bytes):
-        return certs
-    cd_offset = _read_u32(apk_bytes, eocd + 16)
-    # The signing block footer (24 bytes) sits right before the central
-    # directory: size(uint64) + magic(16 bytes).
-    footer = cd_offset - 24
-    if footer < 0:
-        return certs
-    if apk_bytes[footer + 8 : footer + 24] != SIGNING_BLOCK_MAGIC:
-        return certs  # no signing block (v1-only APK)
-    block_size = _read_u64(apk_bytes, footer)
-    block_start = cd_offset - 24 - block_size
-    if block_start < 0:
-        return certs
-    # Walk the id-value pairs: each is length(uint64) + id(uint32) + value.
-    off = block_start + 8  # skip the leading size field
-    block_end = footer
-    while off + 12 <= block_end:
-        pair, off = _length_prefixed(apk_bytes, off, block_end)
-        if len(pair) < 4:
-            continue
-        block_id = _read_u32(pair, 0)
-        if block_id in (ID_V2_SIGNATURE, ID_V3_SIGNATURE):
-            certs.extend(_certs_from_signers(pair[4:], block_id))
-    return certs
-
-
-def _certs_from_signers(data: bytes, block_id: int) -> list[bytes]:
-    """Pull certificate blobs out of one v2/v3 signers sequence."""
-    found: list[bytes] = []
-    try:
-        # The value is a sequence of length-prefixed signer entries.
-        off, end = 0, len(data)
-        while off < end:
-            signer, off = _length_prefixed(data, off, end)
-            if block_id == ID_V3_SIGNATURE:
-                # v3 signer starts with: min_sdk(u32) max_sdk(u32),
-                # then signed_data (length-prefixed).
-                signed_data, _ = _length_prefixed(signer, 8, len(signer))
-            else:
-                # v2 signer starts directly with signed_data.
-                signed_data, _ = _length_prefixed(signer, 0, len(signer))
-            # signed_data: digests (length-prefixed sequence), then
-            # certificates (length-prefixed sequence of length-prefixed
-            # certificate blobs).
-            _digests, pos = _length_prefixed(signed_data, 0, len(signed_data))
-            certs_seq, _ = _length_prefixed(signed_data, pos, len(signed_data))
-            c_off, c_end = 0, len(certs_seq)
-            while c_off < c_end:
-                cert, c_off = _length_prefixed(certs_seq, c_off, c_end)
-                found.append(cert)
-    except ValueError:
-        # A malformed signer entry: keep whatever we already found.
-        pass
+def _certs_from_signers(data: memoryview) -> list[bytes]:
+    # Both v2 and v3 begin each signer with signed data. SDK ranges in
+    # v3 follow that field and do not affect the offset of certificates.
+    signers, end = _field(data, 0, _FIELD_SIZE)
+    if not signers or end != len(data):
+        raise ValueError("invalid APK signing block signer list")
+    found = []
+    for signer in _sequence(signers):
+        signed, _ = _field(signer, 0, _FIELD_SIZE)
+        _, pos = _field(signed, 0, _FIELD_SIZE)  # digests
+        certs, _ = _field(signed, pos, _FIELD_SIZE)
+        if not certs:
+            raise ValueError("missing APK signing block certificates")
+        for cert in _sequence(certs):
+            if not cert or len(found) >= MAX_BLOCK_RECORDS:
+                raise ValueError("invalid APK signing block certificate list")
+            found.append(bytes(cert))
     return found
 
 
-# ---------------------------------------------------------------------------
-# One entry point: fingerprints for an APK
-# ---------------------------------------------------------------------------
-
-def certificate_fingerprints(apk_path: str) -> dict:
-    """Return ``{"v1": [...], "v2": [...], "v3": [...]}`` of SHA-256
-    certificate fingerprints found in ``apk_path`` (lists may be empty).
-
-    Prefers v2/v3 block certificates when present; v1 is the fallback.
-    Fingerprints are what Android actually compares on update, so two
-    APKs with the same fingerprint were signed with the same key.
-    """
-    result: dict[str, list[str]] = {"v1": [], "v2": [], "v3": []}
-    with zipfile.ZipFile(apk_path) as zf:
-        names = zf.namelist()
-        # --- v1: META-INF/*.RSA / *.DSA / *.EC (PKCS#7) ---
-        for name in names:
-            upper = name.upper()
-            if name.startswith("META-INF/") and (
-                upper.endswith(".RSA")
-                or upper.endswith(".DSA")
-                or upper.endswith(".EC")
-            ):
-                blob = zf.read(name)
-                cert = cert_from_pkcs7(blob)
-                if cert is not None:
-                    fp = sha256_hex(cert)
-                    if fp not in result["v1"]:
-                        result["v1"].append(fp)
-    # --- v2/v3: read the raw file bytes for the signing block ---
-    # (ZipFile cannot give us the raw bytes with the block intact
-    # reliably, so re-read the file directly.)
-    with open(apk_path, "rb") as fh:
-        raw = fh.read()
-    v2, v3 = _split_block_certs(raw)
-    result["v2"] = sorted({sha256_hex(c) for c in v2})
-    result["v3"] = sorted({sha256_hex(c) for c in v3})
-    result["v1"] = sorted(set(result["v1"]))
-    return result
-
-
-def _split_block_certs(apk_bytes: bytes) -> tuple[list[bytes], list[bytes]]:
-    """Same walk as signing_block_certs, but split by block id."""
+def _block_certs(stream: BinaryIO, directory: int) -> tuple[list[bytes], list[bytes]]:
+    """Read only the footer and a size-checked block before the ZIP directory."""
     v2: list[bytes] = []
     v3: list[bytes] = []
-    eocd = apk_bytes.rfind(b"PK\x05\x06")
-    if eocd < 0 or eocd + 22 > len(apk_bytes):
+    if directory < 24:
         return v2, v3
-    cd_offset = _read_u32(apk_bytes, eocd + 16)
-    footer = cd_offset - 24
-    if footer < 0 or apk_bytes[footer + 8 : footer + 24] != SIGNING_BLOCK_MAGIC:
+    footer = archive.read_at(stream, directory - 24, 24)
+    if footer[8:] != SIGNING_BLOCK_MAGIC:
         return v2, v3
-    block_size = _read_u64(apk_bytes, footer)
-    block_start = cd_offset - 24 - block_size
-    if block_start < 0:
-        return v2, v3
-    off = block_start + 8
-    block_end = footer
-    while off + 12 <= block_end:
-        try:
-            pair, off = _length_prefixed(apk_bytes, off, block_end)
-        except ValueError:
-            break
+
+    # The footer size includes the footer itself, but excludes the first uint64.
+    size, = _PAIR_SIZE.unpack_from(footer)
+    start = directory - size - 8
+    if size < 24 or start < 0 or size + 8 > archive.MAX_BLOCK_BYTES:
+        raise ValueError("invalid or oversized APK signing block")
+    if archive.read_at(stream, start, 8) != footer[:8]:
+        raise ValueError("inconsistent APK signing block sizes")
+    pairs = memoryview(archive.read_at(stream, start + 8, size - 24))
+    for pair in _sequence(pairs, _PAIR_SIZE):
         if len(pair) < 4:
-            continue
-        block_id = _read_u32(pair, 0)
-        if block_id == ID_V2_SIGNATURE:
-            v2.extend(_certs_from_signers(pair[4:], block_id))
-        elif block_id == ID_V3_SIGNATURE:
-            v3.extend(_certs_from_signers(pair[4:], block_id))
+            raise ValueError("missing APK signing block pair ID")
+        block_id, = _FIELD_SIZE.unpack_from(pair)
+        if block_id in (ID_V2_SIGNATURE, ID_V3_SIGNATURE):
+            target = v2 if block_id == ID_V2_SIGNATURE else v3
+            target.extend(_certs_from_signers(pair[4:]))
+            if len(v2) + len(v3) > MAX_BLOCK_RECORDS:
+                raise ValueError("too many APK signing block certificates")
     return v2, v3
+
+
+def signing_block_certs(apk_bytes: bytes) -> list[bytes]:
+    """Return certificate bytes from an in-memory APK using the same checks."""
+    with io.BytesIO(apk_bytes) as stream:
+        offset = archive.directory_offset(stream, len(apk_bytes))
+        v2, v3 = _block_certs(stream, offset)
+    return v2 + v3
+
+
+def certificate_fingerprints(apk_path: str) -> dict:
+    """Return SHA-256 fingerprints grouped by scheme, without verifying signatures."""
+    with archive.open_archive(apk_path) as apk:
+        return archive_fingerprints(apk)
+
+
+def archive_fingerprints(apk: archive.ApkArchive) -> dict:
+    """Inspect signing metadata without reopening the file or loading its assets."""
+    v1 = set()
+    count = total = 0
+    for entry in apk.zip.infolist():
+        name = entry.filename
+        if not name.startswith("META-INF/"):
+            continue
+        if not name.upper().endswith((".RSA", ".DSA", ".EC")):
+            continue
+        count += 1
+        total += max(entry.file_size, entry.compress_size)
+        if count > archive.MAX_V1_FILES or total > archive.MAX_V1_TOTAL_BYTES:
+            raise ValueError("v1 signature entries exceed the inspection budget")
+        blob = apk.read_entry(entry, archive.MAX_V1_BYTES, "v1 signature")
+        cert = cert_from_pkcs7(blob)
+        if cert is not None:
+            v1.add(sha256_hex(cert))
+
+    v2, v3 = _block_certs(apk.stream, apk.directory)
+    return {
+        "v1": sorted(v1),
+        "v2": sorted({sha256_hex(c) for c in v2}),
+        "v3": sorted({sha256_hex(c) for c in v3}),
+    }
 
 
 def primary_fingerprint(fingerprints: dict) -> str | None:

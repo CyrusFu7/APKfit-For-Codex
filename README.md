@@ -176,6 +176,31 @@ falling back to v1 JAR signing (`META-INF/*.RSA`). Only the certificate
 bytes are hashed (SHA-256); no private key is ever read, and nothing is
 uploaded.
 
+## APK inspection limits
+
+apkfit reads the ZIP directory, manifest and signing metadata without loading
+the entire APK. Large assets can stay in the archive. These budgets limit the
+work required to inspect metadata, including repeated string references.
+
+| Data | Limit per APK |
+| --- | --- |
+| ZIP directory | 65,534 entries and 16 MiB |
+| `AndroidManifest.xml` | 8 MiB |
+| Manifest string pool | 262,144 strings and 8,388,608 decoded characters |
+| Permission names | 1,048,576 characters in total |
+| v1 signature files | 32 files, 1 MiB each, 8 MiB combined |
+| APK signing block | 16 MiB including headers, 1,024 records per sequence and 1,024 certificates in total |
+
+For each manifest or v1 entry the larger of its compressed and uncompressed
+sizes counts toward the limits. These entries must be unencrypted and stored
+or DEFLATE-compressed. ZIP64 and multi-disk archives are unsupported.
+
+Duplicate entry names, unsafe paths, inconsistent ZIP metadata, corrupt
+streams in inspected entries and exceeded limits cause exit code `2`.
+The diagnostic goes to stderr and stdout stays empty, including in JSON mode.
+Unrelated assets are skipped. A successful inspection cannot establish the
+integrity of the entire APK.
+
 ## Development
 
 ```bash
