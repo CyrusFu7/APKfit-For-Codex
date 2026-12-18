@@ -21,6 +21,23 @@ apkfit --help
 
 For development, use `python -m pip install -e .` to pick up local edits.
 
+### Try it without a private APK
+
+From the checkout, create a temporary sample with dummy data and inspect it.
+The commands below use Bash. The sample exercises parsing only. It cannot
+be installed on Android.
+
+```bash
+sample_dir="$(mktemp -d)"
+PYTHONPATH=tests python -c 'from apk_builder import write_apk; import sys; write_apk(sys.argv[1])' "$sample_dir/demo.apk"
+apkfit info "$sample_dir/demo.apk"
+apkfit --format json check "$sample_dir/demo.apk" --api 31
+```
+
+For your own checks, replace `app.apk` with a local file path. Inspection is
+offline. A successful verdict cannot guarantee installation, establish that
+an app is safe, or check available storage and device policies.
+
 ## 2. Find your phone's API level and ABI
 
 apkfit checks an APK against *your* phone, so it needs two facts:
@@ -28,7 +45,7 @@ apkfit checks an APK against *your* phone, so it needs two facts:
 | Fact | Where to find it |
 | --- | --- |
 | API level | *Settings → About phone → Android version*. Android 12 = API 31, Android 13 = API 33, Android 14 = API 34. |
-| ABI | Almost every phone made since 2018 is `arm64-v8a`. If your phone is very old, it may be `armeabi-v7a`. |
+| ABI | Check the device specifications or the supported ABI list below. |
 
 If you have ADB, run `adb shell getprop ro.product.cpu.abilist` to see the
 device's supported ABIs. A 64-bit ABI alone cannot confirm support for
@@ -104,7 +121,7 @@ there instead of being called "all checks passed".
   signature could not be read. Unsigned APKs cannot be installed on a
   normal phone anyway.
 - **Minimum Android: unknown** — the manifest is missing the SDK info.
-  apkfit skips that check instead of guessing.
+  Expect `unknown` unless a known blocker already rules out installation.
 - **ABI: unknown** — the APK has native code but no `--abi` was given,
   or the phone ABI is one apkfit has no compatibility data for (like
   `riscv64`). Give `--abi` and retry.

@@ -92,7 +92,7 @@ apkfit check app.apk --api 31 --abi arm64-v8a
 | `armeabi` | `armeabi` |
 
 `riscv64` 是个真实存在的架构名，但 apkfit 还没有它的兼容数据，
-所以用它查会得到 `unknown`，而不是乱猜。x86 手机跑不了 ARM 代码。
+所以用它查会得到 `unknown`，而不是乱猜。工具不会假定设备有厂商提供的跨架构转译功能。
 
 `check` 和 `compare` 一样是三态：`compatible`（退出码 0）、
 `incompatible`（退出码 1）或 `unknown`（退出码 3）。`minSdk` 缺失、
@@ -255,6 +255,14 @@ apkfit 按需读取 ZIP 中央目录、清单和签名信息，无需将整个 A
 遇到条目重名、路径不安全、ZIP 元数据不一致、所读取的压缩流损坏或超出上限时，
 程序以退出码 `2` 结束。错误信息写入标准错误，标准输出保持为空，JSON 模式也一样。
 工具会跳过无关资源，检查成功不能证明整个 APK 完整无损。
+
+## 反馈问题与贡献
+
+请先搜索[已有问题](https://github.com/CyrusFu7/APKfit-For-Codex/issues)，再选择
+[问题或功能模板](https://github.com/CyrusFu7/APKfit-For-Codex/issues/new/choose)。
+提供工具及 Python 版本、操作系统、脱敏命令、预期与实际结果和退出码。
+请用[合成样本](tests/README.md)复现，勿公开私人 APK、私钥、密钥库或个人信息。
+提交前请阅读[贡献指南](CONTRIBUTING.md)和[行为准则](CODE_OF_CONDUCT.md)。
 
 ## 开发
 

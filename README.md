@@ -80,7 +80,7 @@ apkfit check app.apk --api 31 --abi arm64-v8a
 
 - `--api` is the phone's Android API level (31 = Android 12, 34 =
   Android 14). Find yours in *Settings → About phone → Android version*,
-  or just try the number that matches your version. Only levels 1–36
+  or read it with `adb shell getprop ro.build.version.sdk`. Only levels 1–36
   are accepted.
 - `--abi` is the phone's CPU architecture (`arm64-v8a` on most modern
   phones). Omit it to skip the ABI check. Accepted names are
@@ -103,7 +103,7 @@ supported ABI list to confirm 32-bit support. Only direct
 
 `riscv64` is a real ABI name, but apkfit has no compatibility data for
 it yet, so a `check` against it comes back `unknown` rather than
-guessing. An x86 phone cannot run ARM code.
+guessing. apkfit does not assume a vendor CPU translation layer.
 
 `check` is tri-state, like `compare`: `compatible` (exit 0),
 `incompatible` (exit 1) or `unknown` (exit 3). A missing `minSdk`,
@@ -284,6 +284,16 @@ streams in inspected entries and exceeded limits cause exit code `2`.
 The diagnostic goes to stderr and stdout stays empty, including in JSON mode.
 Unrelated assets are skipped. A successful inspection cannot establish the
 integrity of the entire APK.
+
+## Report an issue or contribute
+
+Search [existing issues](https://github.com/CyrusFu7/APKfit-For-Codex/issues)
+and use the [bug or feature template](https://github.com/CyrusFu7/APKfit-For-Codex/issues/new/choose).
+Include tool and Python versions, OS, redacted commands, expected and actual
+results and the exit code. Reproduce with [synthetic samples](tests/README.md)
+when possible. Keep private APKs, signing keys, keystores and personal data
+out of reports. See the [contribution guide](CONTRIBUTING.md) and
+[Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Development
 
