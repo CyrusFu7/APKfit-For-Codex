@@ -73,6 +73,11 @@ apkfit check app.apk --api 31 --lang zh
 
 ## 6. Use it in CI
 
+For machine-readable output, run `apkfit --format json check app.apk --api 35 --lang zh`.
+The options work on either side of the command. Read stdout as UTF-8 JSON
+for exit codes 0, 1 and 3. For exit code 2, read stderr and skip JSON
+parsing. Keep stderr separate when redirecting to a file.
+
 With both builds available, use the exit code to gate a release.
 Only `0` passes. Code `1` indicates a failed check, `2` a usage or file
 error, and `3` an unknown result that needs a human look.

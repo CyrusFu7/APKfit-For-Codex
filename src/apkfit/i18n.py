@@ -8,6 +8,9 @@ from __future__ import annotations
 
 STRINGS = {
     "en": {
+        "invalid_api": "API level must be a whole number, got {value!r}",
+        "api_range": "API level must be between 1 and {limit}, got {value}",
+        "invalid_abi": "unknown ABI {value!r}. Expected one of {names}",
         "cannot_read": "error: cannot read {path}: {reason}",
         "installs": "Should install on this phone",
         "wont_install": "Won't install on this phone",
@@ -62,6 +65,9 @@ STRINGS = {
         "not_checked": "Not checked",
     },
     "zh": {
+        "invalid_api": "API 级别必须是整数，收到 {value!r}",
+        "api_range": "API 级别的有效范围为 1 到 {limit}，收到 {value}",
+        "invalid_abi": "未知 ABI {value!r}。可选值为 {names}",
         "cannot_read": "错误：无法读取 {path}，原因：{reason}",
         "installs": "可以在这台手机上安装",
         "wont_install": "无法在这台手机上安装",
