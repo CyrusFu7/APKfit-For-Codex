@@ -251,12 +251,36 @@ def _write_apk_with_lib(path, abi, *, min_sdk=26, target_sdk=34):
     return str(path)
 
 
-def test_check_32bit_only_apk_on_64bit_phone_ok(tmp_path):
-    # F1: a 32-bit-only APK installs on a 64-bit phone (32-bit mode).
+@pytest.mark.parametrize("lang, detail", [("en", "32-bit"), ("zh", "32 位")])
+def test_check_32bit_only_apk_on_64bit_phone_unknown(tmp_path, lang, detail):
     path = _write_apk_with_lib(tmp_path / "arm32only.apk", "armeabi-v7a")
-    result = run_cli("check", path, "--api", "31", "--abi", "arm64-v8a")
-    assert result.returncode == 0
-    assert "Should install" in result.stdout
+    args = ("check", path, "--api", "31", "--abi", "arm64-v8a", "--lang", lang)
+    result = run_cli(*args)
+    assert result.returncode == 3
+    assert detail in result.stdout
+    result = run_cli(*args, "--format", "json")
+    assert result.returncode == 3
+    verdict = json.loads(result.stdout)["verdict"]
+    assert verdict["status"] == "unknown"
+    assert verdict["ok"] is False
+    assert detail in verdict["reasons"][0]
+
+
+@pytest.mark.parametrize("lang", ["en", "zh"])
+def test_check_missing_target_with_install_floor(tmp_path, lang):
+    builder = ManifestBuilder()
+    builder.element("manifest", [("", "package", "org.demo")])
+    builder.element("uses-sdk", [(ANDROID_NS, "minSdkVersion", 21)])
+    path = tmp_path / "no-target.apk"
+    with zipfile.ZipFile(path, "w") as apk:
+        apk.writestr("AndroidManifest.xml", builder.build())
+    args = ("check", str(path), "--lang", lang, "--format", "json")
+    assert run_cli(*args, "--api", "33").returncode == 0
+    result = run_cli(*args, "--api", "35")
+    assert result.returncode == 3
+    payload = json.loads(result.stdout)
+    assert payload["target_sdk"] is None
+    assert "targetSdk" in payload["verdict"]["reasons"][0]
 
 
 def test_check_32bit_only_apk_on_x86_phone_fails(tmp_path):

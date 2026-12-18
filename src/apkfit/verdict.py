@@ -42,10 +42,8 @@ class Verdict:
         return {**asdict(self), "ok": self.ok}
 
 
-# ABIs a phone reports, and which APK ABIs can run on it. A 64-bit
-# phone runs 32-bit code in 32-bit mode; a 32-bit phone cannot run
-# 64-bit code. An x86 phone cannot run ARM code: some vendors ship a
-# translator, but that is not guaranteed.
+# Candidate matches by CPU family. A 64-bit ABI alone cannot tell us
+# whether Android also provides a 32-bit runtime on this device.
 ABI_COMPAT = {
     "arm64-v8a": {"arm64-v8a", "armeabi-v7a", "armeabi"},
     "x86_64": {"x86_64", "x86"},
@@ -186,7 +184,7 @@ def check_install(
                     )
                 )
             elif abi in _64BIT_ABIS and not (matched & _64BIT_ABIS):
-                warnings.append(s["runs_32bit"])
+                uncertainties.append(s["unknown_32bit"])
         else:
             # A real ABI name with no compatibility data (or a name the
             # CLI would have rejected): do not call it incompatible.
@@ -200,9 +198,11 @@ def check_install(
     if abi is None and info.abis:
         uncertainties.append(s["no_abi_given"])
 
-    # -- items that were not checked at all -----------------------------
     if info.target_sdk is None:
-        unchecked.append(s["no_target_sdk"])
+        if floor is None:
+            unchecked.append(s["no_target_sdk"])
+        else:
+            uncertainties.append(s["unknown_target_floor"].format(floor=floor))
     if info.debuggable is None:
         unchecked.append(s["debuggable_unknown"])
     if info.uses_cleartext_traffic is None:

@@ -86,11 +86,13 @@ apkfit check app.apk --api 31 --abi arm64-v8a
   `arm64-v8a`, `armeabi-v7a`, `armeabi`, `x86_64`, `x86` and `riscv64`
   (case-insensitive); anything else is a usage error.
 
-A 64-bit phone runs 32-bit native code in 32-bit mode, so an APK with
-only 32-bit libraries still installs on it — apkfit says so, with a
-note. The compatibility table is:
+Some 64-bit devices only run 64-bit apps. If the only matching libraries
+are 32-bit and the phone ABI is 64-bit, apkfit returns `unknown` (exit 3)
+unless another check proves installation is blocked. Check the phone's
+supported ABI list to confirm 32-bit support. Only direct
+`lib/<abi>/lib*.so` entries count as native libraries.
 
-| Phone ABI | APK ABIs that can run on it |
+| Phone ABI | Matching APK ABIs (32-bit fallback requires confirmation) |
 | --- | --- |
 | `arm64-v8a` | `arm64-v8a`, `armeabi-v7a`, `armeabi` |
 | `x86_64` | `x86_64`, `x86` |
@@ -107,12 +109,13 @@ guessing. An x86 phone cannot run ARM code.
 a missing `--abi` on an APK that has native code, or an ABI apkfit
 does not know makes the verdict `unknown` instead of a false "should
 install". Items that were not checked (no native code, unknown
-`targetSdk`, unknown debuggable / cleartext state) are listed under
+`targetSdk` below API 34, unknown debuggable / cleartext state) are listed under
 "Not checked" instead of being called "all checks passed".
 
 Android also blocks fresh installs by `targetSdk`: API 34 refuses
 apps targeting below API 23, and API 35 raises the floor to 24. apkfit
-enforces those lines as install failures. The older "targets an old
+enforces those lines as install failures. On API 34 and above, an unreadable
+or missing `targetSdk` leaves the result `unknown` unless a blocker is known. The older "targets an old
 version" warning (phone API at least 4 above `targetSdk`) is only a
 warning, and the threshold of 4 is apkfit's own convention, not an
 Android rule.
@@ -206,7 +209,7 @@ handled only codes `0`–`2` should flag `3` for review.
 | Check | Source |
 | --- | --- |
 | `minSdk` vs phone API level | `AndroidManifest.xml` |
-| Native ABIs vs phone ABI (compatibility table, not string equality) | `lib/<abi>/` entries |
+| Native ABIs vs phone ABI (compatibility table, not string equality) | `lib/<abi>/lib*.so` entries |
 | `targetSdk` below the install floor (API 34: 23, API 35+: 24) | `AndroidManifest.xml` |
 | Package match / version downgrade / certificate fingerprints | manifest + certificate SHA-256 |
 | Unknowns: missing `minSdk`, missing `--abi` on a native-code APK, unknown ABI | manifest / CLI input |

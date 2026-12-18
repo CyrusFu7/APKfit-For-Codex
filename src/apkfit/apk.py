@@ -54,17 +54,17 @@ class ApkInfo:
     min_sdk: int | None = None
     target_sdk: int | None = None
     permissions: list[str] = field(default_factory=list)
-    # name -> (min_api, max_sdk): the API range each permission is
-    # actually requested on. min_api is 23 for uses-permission-sdk-23/m
-    # entries; max_sdk comes from android:maxSdkVersion. None means
-    # unbounded on that side.
-    permission_limits: dict = field(default_factory=dict)
     abis: list[str] = field(default_factory=list)
     debuggable: bool | None = None
     uses_cleartext_traffic: bool | None = None
     fingerprints: dict = field(default_factory=dict)
     fingerprint: str | None = None  # legacy primary display value
     signer_evidence_incomplete: bool = False
+    # name -> (min_api, max_sdk): the API range each permission is
+    # actually requested on. min_api is 23 for uses-permission-sdk-23/m
+    # entries; max_sdk comes from android:maxSdkVersion. None means
+    # unbounded on that side.
+    permission_limits: dict = field(default_factory=dict)
 
     @property
     def size_mb(self) -> float:
@@ -112,10 +112,15 @@ def inspect_apk(path: str) -> ApkInfo:
         )
         abis = set()
         for item in apk.zip.infolist():
-            if item.filename.startswith("lib/") and "/" in item.filename[4:]:
-                abi = item.filename.split("/", 2)[1]
-                if abi:  # "lib//foo.so" would give an empty ABI name
-                    abis.add(abi)
+            # Only direct lib/<abi>/lib*.so entries identify native code.
+            if not item.filename.startswith("lib/"):
+                continue
+            parts = item.filename.split("/", 3)
+            if len(parts) != 3 or parts[1] in ("", ".", ".."):
+                continue
+            library = parts[2]
+            if library.startswith("lib") and library.endswith(".so"):
+                abis.add(parts[1])
         abis = sorted(abis)
         fingerprints, incomplete = signing_evidence(apk)
     return ApkInfo(

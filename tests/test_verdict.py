@@ -62,11 +62,8 @@ def test_check_skips_abi_when_apk_has_no_native_code():
 # -- APK-05: ABI compatibility table ------------------------------------
 
 @pytest.mark.parametrize("phone_abi, apk_abis, ok", [
-    ("arm64-v8a", ["armeabi-v7a"], True),   # 32-bit code runs on a 64-bit phone
-    ("arm64-v8a", ["armeabi"], True),
     ("arm64-v8a", ["arm64-v8a"], True),
     ("arm64-v8a", ["arm64-v8a", "armeabi-v7a"], True),
-    ("x86_64", ["x86"], True),
     ("armeabi-v7a", ["armeabi"], True),
     ("armeabi-v7a", ["arm64-v8a"], False),  # 64-bit code cannot run on a 32-bit phone
     ("x86", ["x86_64"], False),
@@ -79,11 +76,37 @@ def test_check_abi_compatibility_table(phone_abi, apk_abis, ok):
     assert verdict.status == ("compatible" if ok else "incompatible")
 
 
-def test_check_32bit_code_on_64bit_phone_warns():
-    verdict = check_install(_apk(abis=["armeabi-v7a"]), api=31, abi="arm64-v8a")
-    assert verdict.ok
-    assert verdict.status == "compatible"
-    assert any("32-bit" in w for w in verdict.warnings)
+@pytest.mark.parametrize("phone, library", [
+    ("arm64-v8a", "armeabi-v7a"),
+    ("arm64-v8a", "armeabi"),
+    ("x86_64", "x86"),
+])
+def test_check_32bit_support_needs_confirmation(phone, library):
+    verdict = check_install(_apk(abis=[library]), api=31, abi=phone)
+    assert verdict.status == "unknown"
+    assert not verdict.ok
+    assert any("32-bit" in r for r in verdict.reasons)
+
+
+def test_info_preserves_legacy_positional_arguments():
+    info = ApkInfo("demo.apk", 42, "org.demo", 1, "1", 21, 33, [],
+                   ["arm64-v8a"], False, True, {}, "abcd", True)
+    assert info.abis == ["arm64-v8a"]
+    assert info.fingerprint == "abcd"
+    assert info.signer_evidence_incomplete is True
+    assert info.to_dict()["permission_limits"] == {}
+
+
+@pytest.mark.parametrize("api", [34, 35, 36])
+def test_missing_target_with_install_floor(api):
+    verdict = check_install(_apk(target_sdk=None), api=api, abi="arm64-v8a")
+    assert verdict.status == "unknown"
+    assert any("targetSdk" in r for r in verdict.reasons)
+
+
+def test_install_blocker_overrides_unknown_target_and_abi():
+    info = _apk(min_sdk=36, target_sdk=None, abis=["armeabi-v7a"])
+    assert check_install(info, api=35, abi="arm64-v8a").status == "incompatible"
 
 
 def test_check_64bit_code_on_64bit_phone_does_not_warn():

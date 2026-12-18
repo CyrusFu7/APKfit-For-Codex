@@ -26,8 +26,10 @@ apkfit checks an APK against *your* phone, so it needs two facts:
 | API level | *Settings → About phone → Android version*. Android 12 = API 31, Android 13 = API 33, Android 14 = API 34. |
 | ABI | Almost every phone made since 2018 is `arm64-v8a`. If your phone is very old, it may be `armeabi-v7a`. |
 
-Don't know yours? Try `--api 31 --abi arm64-v8a` first — that matches
-most phones in use today.
+If you have ADB, run `adb shell getprop ro.product.cpu.abilist` to see the
+device's supported ABIs. A 64-bit ABI alone cannot confirm support for
+32-bit apps. If only 32-bit libraries match, apkfit reports `unknown`
+unless another check blocks installation.
 
 ## 3. Check an APK
 
@@ -79,7 +81,7 @@ In JSON, both `check` and `compare` add `verdict.status` with the value
 `compatible` (0), `incompatible` (1) or `unknown` (3). Only `compatible`
 sets `verdict.ok` to `true`. A file error produces no verdict. A `check`
 verdict also carries an `unchecked` list: items apkfit could not check,
-such as a missing `targetSdk` or an APK with no native code, are listed
+such as a missing `targetSdk` below API 34 or an APK with no native code, are listed
 there instead of being called "all checks passed".
 
 ```yaml
@@ -97,10 +99,10 @@ there instead of being called "all checks passed".
 - **ABI: unknown** — the APK has native code but no `--abi` was given,
   or the phone ABI is one apkfit has no compatibility data for (like
   `riscv64`). Give `--abi` and retry.
-- **Target Android: unknown** — the manifest has no `targetSdk`, so
-  apkfit cannot apply the Android 14/15 install floor. The verdict stays
-  `compatible` only when everything else checks out, and the missing
-  item is listed under "Not checked".
+- **Target Android unknown** — on API 34 or later, a missing or unreadable
+  `targetSdk` prevents apkfit from checking the install floor. Expect
+  `unknown` (exit 3) unless another check already rules out installation.
+  On earlier versions, the missing value appears under "Not checked".
 
 ## Next steps
 
