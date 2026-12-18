@@ -1,39 +1,39 @@
 # Contributing to apkfit
 
-Thanks for helping! apkfit is a small project on purpose — please keep it
-that way.
+## Report a problem
 
-## How to contribute
+Search [existing issues](https://github.com/CyrusFu7/APKfit-For-Codex/issues)
+first. If the same issue exists, add any new reproduction details there.
+Otherwise choose a [bug or feature template](https://github.com/CyrusFu7/APKfit-For-Codex/issues/new/choose).
 
-1. Fork the repo and create a branch for your change.
-2. Keep the code simple and readable. apkfit is also a learning project
-   for a Grade 9 student, so prefer clear code over clever code, and add a
-   brief comment (Chinese is fine) where a step is non-obvious.
-3. **Standard library only.** No new dependencies — apkfit must stay
-   installable with nothing but Python 3.10+.
-4. Add or update tests for anything that changes behavior.
-5. Run the tests before opening a pull request:
+For a bug, include `apkfit --version`, Python and OS versions, the command,
+expected and actual results, exit code and minimal steps. Redact paths,
+package names and identifiers from output. Use [generated samples](tests/README.md)
+when possible. Never attach private APKs, signing keys, keystores or user data.
+
+For a feature, describe the task, what current commands lack and the effect
+on CLI flags, JSON, dependencies and privacy.
+
+## Send a change
+
+1. Agree on scope with a maintainer. Fork the repository and branch from
+   the latest upstream `main`. Keep each PR focused on one change.
+2. Add a small failing test for a bug, then fix it. Keep the runtime
+   standard-library only on Python 3.10+. Use clear names and short comments.
+3. From the root in a virtual environment, run the following commands.
 
    ```bash
-   python -m pytest -q
+   python -m pip install -e . pytest
+   python -m pytest -q -rs --strict-markers
+   git diff --check
    ```
 
-6. Update the README (both `README.md` and `README.zh-CN.md`) when a
-   user-visible behavior changes. Example output in the docs must come
-   from a real CLI run — never invent output.
+4. For packaging changes, also run the [distribution checks](README.md#verify-a-local-distribution).
+   Update English and Chinese docs for user-visible changes. Take example
+   output from a real CLI run.
+5. Submit a PR with the issue link, behavior change, actual test counts and
+   compatibility or safety impact. Report skips separately. Maintainers
+   review the diff, tests and safety of untrusted inputs before merging
+   after CI passes.
 
-## Reporting bugs
-
-Open an issue with:
-
-- the command you ran,
-- the APK's facts if you can share them (`apkfit info app.apk` output),
-- what you expected vs. what happened.
-
-Please do **not** attach APKs that contain private data, and never share
-signing keys or keystores — apkfit only needs certificate fingerprints
-(SHA-256), never the key itself.
-
-## Code of conduct
-
-Be kind. See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+Follow the [Code of Conduct](CODE_OF_CONDUCT.md).
