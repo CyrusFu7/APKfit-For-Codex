@@ -1,26 +1,29 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "apkfit"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Will this APK install on my phone? Plain-language APK checks, no Android SDK needed."
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 authors = [{ name = "CyrusFu7" }]
 keywords = ["android", "apk", "install", "signature", "versioncode"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
     "Topic :: Software Development :: Build Tools",
 ]
 
 [project.scripts]
 apkfit = "apkfit.cli:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "apkfit.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["src"]

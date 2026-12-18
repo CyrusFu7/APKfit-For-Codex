@@ -5,17 +5,21 @@ No Android SDK, no phone needed for the first run — just Python 3.10+.
 
 ## 1. Install
 
-```bash
-pip install apkfit
-```
-
-Or run it from a checkout of this repo without installing:
+Clone the repository and install from its root in a virtual environment.
+If you already have an extracted source archive, start inside it and skip
+the first two commands. The activation command below is for Bash.
 
 ```bash
-git clone https://github.com/CyrusFu7/apkfit.git
-cd apkfit
-PYTHONPATH=src python -m apkfit --help
+git clone https://github.com/CyrusFu7/APKfit-For-Codex.git
+cd APKfit-For-Codex
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install .
+apkfit --version
+apkfit --help
 ```
+
+For development, use `python -m pip install -e .` to pick up local edits.
 
 ## 2. Find your phone's API level and ABI
 
