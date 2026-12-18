@@ -183,6 +183,15 @@ apkfit check app.apk --api 31 --lang zh        # Chinese verdicts
 apkfit check app.apk --api 31 --format json     # JSON for scripts and CI
 ```
 
+Use `--lang` and `--format` before or after the subcommand. The last
+explicit value of each option wins. For example, `apkfit --lang zh --format
+json check app.apk --api 35` prints a UTF-8 JSON document with Chinese
+verdict messages. JSON keys, status values and exit codes are the same in
+both languages. Missing SDK values and missing certificate fingerprints
+appear as `null`. File and usage errors exit with code 2, leave stdout
+empty and write diagnostics to stderr. API level and ABI validation messages
+follow `--lang`. Standard argparse usage text may still be in English.
+
 ## Exit codes (for CI)
 
 | Code | Meaning |

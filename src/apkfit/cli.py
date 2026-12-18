@@ -89,10 +89,15 @@ def _print_verdict(verdict, lang: str) -> None:
             print(f"    - {warning}")
 
 
-def _emit(payload: dict, fmt: str) -> None:
-    if fmt == "json":
-        print(json.dumps(payload, indent=2, ensure_ascii=False))
-    # text output is printed by the caller before this is reached.
+def _emit_json(payload: dict) -> None:
+    """Keep redirected JSON UTF-8 even when the locale selects ASCII."""
+    line = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    stream = getattr(sys.stdout, "buffer", None)
+    if stream is None:  # StringIO or another text-only capture stream
+        sys.stdout.write(line)
+    else:
+        # Escape surrogate characters in undecodable filesystem paths.
+        stream.write(line.encode("utf-8", errors="backslashreplace"))
 
 
 def _inspect_or_die(path: str, lang: str):
@@ -107,7 +112,7 @@ def _inspect_or_die(path: str, lang: str):
 def cmd_info(args) -> int:
     info = _inspect_or_die(args.apk, args.lang)
     if args.format == "json":
-        print(json.dumps(info.to_dict(), indent=2, ensure_ascii=False))
+        _emit_json(info.to_dict())
     else:
         _print_info(info, args.lang)
     return 0
@@ -120,7 +125,7 @@ def cmd_check(args) -> int:
         payload = info.to_dict()
         payload["verdict"] = verdict.to_dict()
         payload["phone"] = {"api": args.api, "abi": args.abi}
-        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        _emit_json(payload)
     else:
         _print_info(info, args.lang)
         print()
@@ -138,7 +143,7 @@ def cmd_compare(args) -> int:
             "new": new.to_dict(),
             "verdict": verdict.to_dict(),
         }
-        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        _emit_json(payload)
     else:
         print(f"--- {args.old}")
         _print_info(old, args.lang)
@@ -150,29 +155,29 @@ def cmd_compare(args) -> int:
     return {"compatible": 0, "incompatible": 1, "unknown": 3}[verdict.status]
 
 
-def _api_level(value: str) -> int:
+def _api_level(value: str, lang: str) -> int:
     """``--api`` must be a real Android API level (1-36)."""
     try:
         level = int(value)
     except ValueError:
         raise argparse.ArgumentTypeError(
-            f"API level must be a whole number, got {value!r}"
+            strings_for(lang)["invalid_api"].format(value=value)
         ) from None
     if not 1 <= level <= max(API_TO_VERSION):
         raise argparse.ArgumentTypeError(
-            f"API level must be between 1 and {max(API_TO_VERSION)}, "
-            f"got {level}"
+            strings_for(lang)["api_range"].format(limit=max(API_TO_VERSION), value=level)
         )
     return level
 
 
-def _abi_name(value: str) -> str:
+def _abi_name(value: str, lang: str) -> str:
     """``--abi`` must be a known ABI name; the match is case-insensitive."""
     normalized = value.lower()
     if normalized not in KNOWN_ABIS:
         raise argparse.ArgumentTypeError(
-            f"unknown ABI {value!r}; expected one of: "
-            f"{', '.join(sorted(KNOWN_ABIS))}"
+            strings_for(lang)["invalid_abi"].format(
+                value=value, names=", ".join(sorted(KNOWN_ABIS))
+            )
         )
     return normalized
 
@@ -183,18 +188,18 @@ def _add_common_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--lang",
         choices=["en", "zh"],
-        default="en",
+        default=argparse.SUPPRESS,
         help="output language (default: en)",
     )
     parser.add_argument(
         "--format",
         choices=["text", "json"],
-        default="text",
+        default=argparse.SUPPRESS,
         help="output format (default: text)",
     )
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(lang: str = "en") -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="apkfit",
         description=(
@@ -204,6 +209,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=__version__)
     _add_common_options(parser)
+    # Subparser defaults would overwrite flags supplied before the command.
+    parser.set_defaults(lang="en", format="text")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_check = sub.add_parser(
@@ -215,13 +222,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_check.add_argument("apk", help="path to the .apk file")
     p_check.add_argument(
         "--api",
-        type=_api_level,
+        type=lambda value: _api_level(value, lang),
         required=True,
         help="phone's Android API level (e.g. 31 = Android 12)",
     )
     p_check.add_argument(
         "--abi",
-        type=_abi_name,
+        type=lambda value: _abi_name(value, lang),
         default=None,
         help="phone's CPU ABI (e.g. arm64-v8a); skip the ABI check if omitted",
     )
@@ -246,7 +253,15 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    # Type checks run as arguments are consumed, even before a trailing --lang.
+    language = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
+    language.add_argument("--lang", default="en")
+    try:
+        options, _ = language.parse_known_args(argv)
+        lang = options.lang
+    except argparse.ArgumentError:
+        lang = "en"  # Let the full parser report the usage error.
+    args = build_parser(lang).parse_args(argv)
     return args.func(args)
 
 

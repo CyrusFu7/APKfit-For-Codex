@@ -169,6 +169,13 @@ apkfit check app.apk --api 31 --lang zh        # 中文结论
 apkfit check app.apk --api 31 --format json     # 给脚本和 CI 用的 JSON
 ```
 
+`--lang` 和 `--format` 可以放在子命令前或后，同一个选项以最后一次指定的值为准。
+例如，`apkfit --lang zh --format json check app.apk --api 35` 输出 UTF-8
+编码的 JSON，结论说明使用中文。切换语言时，字段名、状态值和退出码保持不变。
+缺失的 SDK 版本和证书指纹显示为 `null`。用法或文件错误返回 `2`，
+标准输出为空，诊断写入标准错误。API 级别和 ABI 的校验提示跟随 `--lang`，
+argparse 自带的用法说明可能仍显示英文。
+
 ## 退出码（给 CI 用）
 
 | 退出码 | 含义 |

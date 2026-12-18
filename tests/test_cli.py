@@ -379,3 +379,84 @@ def test_check_text_shows_not_checked(tmp_path, lang, heading):
     )
     assert result.returncode == 3
     assert heading in result.stdout
+
+
+# APK-06: keep global options and the JSON stream stable for automation.
+@pytest.mark.parametrize("command, code", [("info", 0), ("check", 3), ("compare", 3)])
+def test_global_options_before_and_after_command(tmp_path, command, code):
+    path = _write_apk(tmp_path / "demo.apk", 2, None)
+    tail = {"info": (), "check": ("--api", "35"), "compare": (path,)}[command]
+    args = (command, path, *tail)
+    flags = ("--lang", "zh", "--format", "json")
+    before = run_cli(*flags, *args)
+    after = run_cli(*args, *flags)
+    assert before.returncode == after.returncode == code
+    assert before.stderr == after.stderr == ""
+    assert before.stdout == after.stdout
+    payload = json.loads(before.stdout)
+    if command != "info":
+        assert payload["verdict"]["status"] == "unknown"
+        assert "无法确认" in payload["verdict"]["title"]
+
+
+def test_global_options_can_be_split_and_overridden(tmp_path):
+    path = _write_apk(tmp_path / "demo.apk", 2, None)
+    result = run_cli("--lang=zh", "--format=text", "check", path,
+                     "--api", "31", "--format=json")
+    assert result.returncode == 3
+    assert "无法确认" in json.loads(result.stdout)["verdict"]["title"]
+    result = run_cli("--lang=zh", "info", path, "--lang=en")
+    assert result.stdout.startswith("Package:")
+
+
+@pytest.mark.parametrize("command, code", [("info", 0), ("check", 3), ("compare", 3)])
+def test_utf8_json_under_ascii_stdio(tmp_path, monkeypatch, command, code):
+    path = _write_apk(tmp_path / "测试.apk", 2, None)
+    tail = {"info": (), "check": ("--api", "35"), "compare": (path,)}[command]
+    monkeypatch.setenv("PYTHONIOENCODING", "ascii")
+    result = run_cli(command, path, *tail, "--lang", "zh", "--format", "json")
+    assert result.returncode == code
+    assert result.stderr == ""
+    assert "测试.apk" in result.stdout
+    data = json.loads(result.stdout)
+    info = data["old"] if command == "compare" else data
+    assert info["min_sdk"] is None
+    assert info["target_sdk"] is None
+    assert info["certificate_sha256"] is None
+
+
+@pytest.mark.parametrize("args, detail", [
+    (("--api", "0"), "范围"),
+    (("--api", "bad"), "整数"),
+    (("--api", "35", "--abi", "invalid"), "未知"),
+])
+def test_chinese_usage_error_stays_on_stderr(args, detail):
+    result = run_cli("check", "unused.apk", *args, "--lang=zh", "--format", "json")
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert detail in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+@pytest.mark.parametrize("lang, message", [("en", "cannot read"), ("zh", "无法读取")])
+def test_global_options_file_error(tmp_path, lang, message):
+    result = run_cli("--lang", lang, "--format", "json", "info",
+                     str(tmp_path / "missing.apk"))
+    assert result.returncode == 2
+    assert not result.stdout
+    assert message in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_translations_have_matching_keys_and_placeholders():
+    from string import Formatter
+    from apkfit.i18n import STRINGS
+
+    def fields(message):
+        return sorted(name for _, name, _, _ in Formatter().parse(message)
+                      if name is not None)
+
+    en, zh = STRINGS["en"], STRINGS["zh"]
+    assert en.keys() == zh.keys()
+    for key in en:
+        assert fields(en[key]) == fields(zh[key]), key
