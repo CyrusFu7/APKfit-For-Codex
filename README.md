@@ -287,10 +287,15 @@ integrity of the entire APK.
 ## Development
 
 ```bash
-git clone https://github.com/CyrusFu7/apkfit.git
-cd apkfit
-python -m pytest -q
+git clone https://github.com/CyrusFu7/APKfit-For-Codex.git
+cd APKfit-For-Codex
+python -m pip install pytest
+python -m pytest -q -rs
 ```
+
+[Test samples](tests/README.md) are generated locally. To run the portable
+suite without private APKs, use `python -m pytest -q -m "not real_apk"`.
+The full run reports missing local builds as skipped.
 
 Python 3.10+, standard library only; tests use `pytest`. See
 [CONTRIBUTING.md](CONTRIBUTING.md).

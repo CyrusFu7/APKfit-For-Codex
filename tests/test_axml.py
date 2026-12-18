@@ -105,7 +105,7 @@ def test_mismatched_file_size_is_rejected(size_delta):
 
 def test_truncation_before_uses_sdk_is_rejected():
     data = sample_manifest()
-    uses_sdk_off, _ = _chunk_offsets(data)[3]
+    uses_sdk_off, _ = _chunk_offsets(data)[2]
     # Every remaining chunk is complete, but the file header promises more.
     with pytest.raises(AxmlError):
         parse_manifest(data[:uses_sdk_off])
@@ -115,7 +115,7 @@ def test_truncated_after_manifest_is_rejected():
     # Keep the file size consistent to exercise the inner chunk check.
     data = sample_manifest()
     offs = _chunk_offsets(data)
-    uses_sdk_off, uses_sdk_size = offs[3]  # <uses-sdk> 元素
+    uses_sdk_off, uses_sdk_size = offs[2]  # <uses-sdk> 元素
     cut = uses_sdk_off + uses_sdk_size // 2
     assert cut < len(data)
     with pytest.raises(AxmlError):
@@ -125,7 +125,7 @@ def test_truncated_after_manifest_is_rejected():
 def test_chunk_size_beyond_data_is_rejected():
     data = sample_manifest()
     offs = _chunk_offsets(data)
-    uses_sdk_off, _ = offs[3]  # <uses-sdk> 元素
+    uses_sdk_off, _ = offs[2]  # <uses-sdk> 元素
     bad = _with_u32(data, uses_sdk_off + 4, 0xFFFFFF00)
     with pytest.raises(AxmlError):
         parse_manifest(bad)
@@ -288,3 +288,33 @@ def test_permission_limits_merge_across_declarations():
     # One declaration has no maxSdkVersion, so the permission can apply
     # on any API level.
     assert info["permission_limits"]["android.permission.CAMERA"] == (None, None)
+
+
+# APK-07: code points, UTF-16 code units and UTF-8 bytes have different lengths.
+@pytest.mark.parametrize("name", ["版本🚀", "🚀" * 16384], ids=["short", "long"])
+def test_utf16_non_bmp_version(name):
+    builder = ManifestBuilder()
+    builder.element("manifest", [(ANDROID_NS, "versionName", name)])
+    assert parse_manifest(builder.build())["version_name"] == name
+
+
+@pytest.mark.parametrize("name", ["a" * 127, "a" * 128, "汉" * 43, "版本🚀" * 40],
+                         ids=["short", "long", "long-bytes", "long-both"])
+def test_utf8_pool_length_boundaries(name):
+    builder = ManifestBuilder(utf8=True)
+    builder.element("manifest", [(ANDROID_NS, "versionName", name)])
+    data = builder.build()
+    assert struct.unpack_from("<I", data, 8 + 16)[0] & 0x100
+    assert parse_manifest(data)["version_name"] == name
+
+
+def test_utf8_pool_counts_units_and_bytes_separately():
+    builder = ManifestBuilder(utf8=True)
+    builder.element("manifest", [(ANDROID_NS, "versionName", "🚀")])
+    data = builder.build()
+    # One emoji occupies two UTF-16 units and four UTF-8 bytes.
+    encoded = b"\x02\x04" + "🚀".encode("utf-8") + b"\0"
+    assert encoded in data
+    broken = data.replace(encoded, b"\x02\x04\xff" + encoded[3:], 1)
+    with pytest.raises(AxmlError, match="invalid UTF-8"):
+        parse_manifest(broken)
