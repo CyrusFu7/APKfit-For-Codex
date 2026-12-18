@@ -61,12 +61,13 @@ tool.
 
 ## Install
 
-Python 3.10+ and nothing else:
+From the repository root or an extracted source archive, use Python 3.10+
+in a virtual environment. The installed CLI uses only the standard library.
 
 ```bash
-pip install apkfit
-# or, from this repo:
-pip install .
+python -m pip install .
+apkfit --version
+apkfit --help
 ```
 
 ## Usage
@@ -299,6 +300,24 @@ The full run reports missing local builds as skipped.
 
 Python 3.10+, standard library only; tests use `pytest`. See
 [CONTRIBUTING.md](CONTRIBUTING.md).
+
+### Verify a local distribution
+
+Run these Bash commands from the project root in a Python 3.12+ development
+environment. Building requires access to the build dependencies.
+
+```bash
+python -m pip install "pip>=22.3" build pytest
+out="$(mktemp -d)"
+python -m build --outdir "$out"
+python scripts/check_dist.py "$out"
+```
+
+This runs the portable tests from the source archive and checks the wheel,
+source archive, local and editable installs in four clean environments.
+The CLI and package version come from `src/apkfit/__init__.py`. Before a
+release, pass `--tag vX.Y.Z` with the proposed version to the check script.
+CI also checks tag pushes. These commands leave publication to the maintainer.
 
 ## License
 

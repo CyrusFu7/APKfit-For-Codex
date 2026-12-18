@@ -55,12 +55,13 @@ $ apkfit check MusicSquare-1.0.apk --api 31 --abi arm64-v8a --lang zh
 
 ## 安装
 
-只需要 Python 3.10+，别的什么都不需要：
+请使用 Python 3.10 或更高版本，在仓库根目录或解压后的源码目录中
+激活虚拟环境，执行以下命令。安装完成后，CLI 只依赖 Python 标准库。
 
 ```bash
-pip install apkfit
-# 或者从这个仓库安装：
-pip install .
+python -m pip install .
+apkfit --version
+apkfit --help
 ```
 
 ## 用法
@@ -270,6 +271,23 @@ python -m pytest -q -rs
 
 Python 3.10+，只用标准库；测试用 `pytest`。见
 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+### 在本地验证安装包
+
+在项目根目录使用 Bash 和 Python 3.12 及以上版本的开发环境执行以下命令。
+构建时需要能获取构建依赖。
+
+```bash
+python -m pip install "pip>=22.3" build pytest
+out="$(mktemp -d)"
+python -m build --outdir "$out"
+python scripts/check_dist.py "$out"
+```
+
+脚本从源码包运行无需私人 APK 的测试，随后在四个独立环境中分别验证
+wheel、源码包、本地安装和可编辑安装。包和 CLI 的版本号统一取自
+`src/apkfit/__init__.py`。发布前可向验证脚本传入 `--tag vX.Y.Z`，
+核对拟用标签。CI 也会在推送标签时核对版本。上述命令不会发布软件包。
 
 ## 许可证
 
