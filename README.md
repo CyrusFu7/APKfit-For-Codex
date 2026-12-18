@@ -27,7 +27,10 @@ Signing certificate (SHA-256): c9e851abbcbc2f6f9522062db416224142159d3e808b5aa0f
 
 ✅ Verdict: Should install on this phone
   Why:
-    - all checks passed
+    - all checks that could be run passed
+  Not checked:
+    - this APK has no native code, so the ABI check does not apply
+    - could not tell whether this is a debuggable build
   Warnings:
     - this app allows cleartext (http) network traffic
 ```
@@ -76,9 +79,46 @@ apkfit check app.apk --api 31 --abi arm64-v8a
 
 - `--api` is the phone's Android API level (31 = Android 12, 34 =
   Android 14). Find yours in *Settings → About phone → Android version*,
-  or just try the number that matches your version.
+  or just try the number that matches your version. Only levels 1–36
+  are accepted.
 - `--abi` is the phone's CPU architecture (`arm64-v8a` on most modern
-  phones). Omit it to skip the ABI check.
+  phones). Omit it to skip the ABI check. Accepted names are
+  `arm64-v8a`, `armeabi-v7a`, `armeabi`, `x86_64`, `x86` and `riscv64`
+  (case-insensitive); anything else is a usage error.
+
+Some 64-bit devices only run 64-bit apps. If the only matching libraries
+are 32-bit and the phone ABI is 64-bit, apkfit returns `unknown` (exit 3)
+unless another check proves installation is blocked. Check the phone's
+supported ABI list to confirm 32-bit support. Only direct
+`lib/<abi>/lib*.so` entries count as native libraries.
+
+| Phone ABI | Matching APK ABIs (32-bit fallback requires confirmation) |
+| --- | --- |
+| `arm64-v8a` | `arm64-v8a`, `armeabi-v7a`, `armeabi` |
+| `x86_64` | `x86_64`, `x86` |
+| `armeabi-v7a` | `armeabi-v7a`, `armeabi` |
+| `x86` | `x86` |
+| `armeabi` | `armeabi` |
+
+`riscv64` is a real ABI name, but apkfit has no compatibility data for
+it yet, so a `check` against it comes back `unknown` rather than
+guessing. An x86 phone cannot run ARM code.
+
+`check` is tri-state, like `compare`: `compatible` (exit 0),
+`incompatible` (exit 1) or `unknown` (exit 3). A missing `minSdk`,
+a missing `--abi` on an APK that has native code, or an ABI apkfit
+does not know makes the verdict `unknown` instead of a false "should
+install". Items that were not checked (no native code, unknown
+`targetSdk` below API 34, unknown debuggable / cleartext state) are listed under
+"Not checked" instead of being called "all checks passed".
+
+Android also blocks fresh installs by `targetSdk`: API 34 refuses
+apps targeting below API 23, and API 35 raises the floor to 24. apkfit
+enforces those lines as install failures. On API 34 and above, an unreadable
+or missing `targetSdk` leaves the result `unknown` unless a blocker is known. The older "targets an old
+version" warning (phone API at least 4 above `targetSdk`) is only a
+warning, and the threshold of 4 is apkfit's own convention, not an
+Android rule.
 
 When it will *not* install, apkfit says why, in plain language:
 
@@ -88,9 +128,11 @@ $ apkfit check YunGet-2.7.44-arm64-v8a.apk --api 31 --abi x86
 ❌ Verdict: Won't install on this phone
   Why:
     - has native code only for arm64-v8a, but this phone needs x86
+  Not checked:
+    - could not tell whether this is a debuggable build
+    - could not tell whether this app allows cleartext (http) traffic
   Warnings:
-    - asks for sensitive permissions: android.permission.POST_NOTIFICATIONS,
-      android.permission.CAMERA, android.permission.WRITE_EXTERNAL_STORAGE
+    - asks for sensitive permissions: android.permission.POST_NOTIFICATIONS, android.permission.CAMERA
 ```
 
 ### `compare` — will the new APK install *over* the old one?
@@ -148,7 +190,7 @@ apkfit check app.apk --api 31 --format json     # JSON for scripts and CI
 | `0` | Verdict OK (installs / compatible) |
 | `1` | Verdict not OK (won't install / incompatible) |
 | `2` | Usage or file error (missing file, not an APK, corrupt `AndroidManifest.xml`, …) |
-| `3` | Upgrade compatibility unknown (`compare` only) |
+| `3` | Compatibility unknown (`check` or `compare`) |
 
 If the binary `AndroidManifest.xml` header declares a size different from
 the actual manifest length, apkfit exits with code `2` without printing
@@ -167,9 +209,20 @@ handled only codes `0`–`2` should flag `3` for review.
 | Check | Source |
 | --- | --- |
 | `minSdk` vs phone API level | `AndroidManifest.xml` |
-| Native ABIs vs phone ABI | `lib/<abi>/` entries |
+| Native ABIs vs phone ABI (compatibility table, not string equality) | `lib/<abi>/lib*.so` entries |
+| `targetSdk` below the install floor (API 34: 23, API 35+: 24) | `AndroidManifest.xml` |
 | Package match / version downgrade / certificate fingerprints | manifest + certificate SHA-256 |
+| Unknowns: missing `minSdk`, missing `--abi` on a native-code APK, unknown ABI | manifest / CLI input |
 | Warnings: debuggable build, cleartext traffic, old `targetSdk`, sensitive permissions | manifest |
+
+Permissions are deduplicated, and `uses-permission-sdk-23` /
+`uses-permission-sdk-m` entries are collected too. A permission is
+only warned about when it actually applies on the phone: a
+`maxSdkVersion` below the phone's API, or an API-23-only permission
+on an older phone, stays quiet. The sensitive-permission list tracks
+Android 16 (API 36); the storage permissions were replaced by the
+`READ_MEDIA_*` set in API 33, so they are only warned about on phones
+up to API 32.
 
 ## Reading signer information
 

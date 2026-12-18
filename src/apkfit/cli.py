@@ -11,7 +11,7 @@ Subcommands:
 
 Exit codes (so CI can use apkfit as a gate):
 ``0`` = verdict OK, ``1`` = verdict not OK, ``2`` = usage/file error,
-``3`` = upgrade compatibility unknown (compare only).
+``3`` = compatibility unknown (``check`` or ``compare``).
 """
 
 from __future__ import annotations
@@ -21,9 +21,9 @@ import json
 import sys
 
 from . import __version__
-from .apk import api_to_version, inspect_apk
+from .apk import API_TO_VERSION, api_to_version, inspect_apk
 from .i18n import get as strings_for
-from .verdict import UpgradeVerdict, check_install, compare_upgrade
+from .verdict import KNOWN_ABIS, UpgradeVerdict, check_install, compare_upgrade
 
 
 def _fmt_size(size_bytes: int) -> str:
@@ -68,13 +68,21 @@ def _print_info(info, lang: str) -> None:
 
 def _print_verdict(verdict, lang: str) -> None:
     s = strings_for(lang)
-    mark = "✅" if verdict.ok else "❌"
-    if isinstance(verdict, UpgradeVerdict) and verdict.status == "unknown":
+    if verdict.status == "unknown":
         mark = "❓"
+    elif verdict.ok:
+        mark = "✅"
+    else:
+        mark = "❌"
     print(f"{mark} {s['verdict']}: {verdict.title}")
     print(f"  {s['why']}:")
     for reason in verdict.reasons:
         print(f"    - {reason}")
+    unchecked = getattr(verdict, "unchecked", [])
+    if unchecked:
+        print(f"  {s['not_checked']}:")
+        for item in unchecked:
+            print(f"    - {item}")
     if verdict.warnings:
         print(f"  {s['warnings']}:")
         for warning in verdict.warnings:
@@ -117,7 +125,7 @@ def cmd_check(args) -> int:
         _print_info(info, args.lang)
         print()
         _print_verdict(verdict, args.lang)
-    return 0 if verdict.ok else 1
+    return {"compatible": 0, "incompatible": 1, "unknown": 3}[verdict.status]
 
 
 def cmd_compare(args) -> int:
@@ -140,6 +148,33 @@ def cmd_compare(args) -> int:
         print()
         _print_verdict(verdict, args.lang)
     return {"compatible": 0, "incompatible": 1, "unknown": 3}[verdict.status]
+
+
+def _api_level(value: str) -> int:
+    """``--api`` must be a real Android API level (1-36)."""
+    try:
+        level = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"API level must be a whole number, got {value!r}"
+        ) from None
+    if not 1 <= level <= max(API_TO_VERSION):
+        raise argparse.ArgumentTypeError(
+            f"API level must be between 1 and {max(API_TO_VERSION)}, "
+            f"got {level}"
+        )
+    return level
+
+
+def _abi_name(value: str) -> str:
+    """``--abi`` must be a known ABI name; the match is case-insensitive."""
+    normalized = value.lower()
+    if normalized not in KNOWN_ABIS:
+        raise argparse.ArgumentTypeError(
+            f"unknown ABI {value!r}; expected one of: "
+            f"{', '.join(sorted(KNOWN_ABIS))}"
+        )
+    return normalized
 
 
 def _add_common_options(parser: argparse.ArgumentParser) -> None:
@@ -172,18 +207,21 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_check = sub.add_parser(
-        "check", help="will this APK install on a given phone?"
+        "check",
+        help="will this APK install on a given phone?",
+        epilog="Exit codes: 0 compatible, 1 incompatible, 2 usage/file error, 3 unknown.",
     )
     _add_common_options(p_check)
     p_check.add_argument("apk", help="path to the .apk file")
     p_check.add_argument(
         "--api",
-        type=int,
+        type=_api_level,
         required=True,
         help="phone's Android API level (e.g. 31 = Android 12)",
     )
     p_check.add_argument(
         "--abi",
+        type=_abi_name,
         default=None,
         help="phone's CPU ABI (e.g. arm64-v8a); skip the ABI check if omitted",
     )

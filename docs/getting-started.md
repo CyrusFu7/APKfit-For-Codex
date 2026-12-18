@@ -26,8 +26,10 @@ apkfit checks an APK against *your* phone, so it needs two facts:
 | API level | *Settings → About phone → Android version*. Android 12 = API 31, Android 13 = API 33, Android 14 = API 34. |
 | ABI | Almost every phone made since 2018 is `arm64-v8a`. If your phone is very old, it may be `armeabi-v7a`. |
 
-Don't know yours? Try `--api 31 --abi arm64-v8a` first — that matches
-most phones in use today.
+If you have ADB, run `adb shell getprop ro.product.cpu.abilist` to see the
+device's supported ABIs. A 64-bit ABI alone cannot confirm support for
+32-bit apps. If only 32-bit libraries match, apkfit reports `unknown`
+unless another check blocks installation.
 
 ## 3. Check an APK
 
@@ -36,7 +38,9 @@ apkfit check app.apk --api 31 --abi arm64-v8a
 ```
 
 You get a verdict plus the reasons. Exit code `0` means "should install",
-`1` means "won't install".
+`1` means "won't install", and `3` means apkfit could not confirm — for
+example when the manifest has no `minSdk`, or when the APK has native code
+but no `--abi` was given.
 
 ## 4. Check whether an update installs over the old version
 
@@ -70,12 +74,15 @@ apkfit check app.apk --api 31 --lang zh
 ## 6. Use it in CI
 
 With both builds available, use the exit code to gate a release.
-Only `0` passes. Code `1` indicates a failed check and `2` a usage or file
-error. Handle the new `compare` code `3` separately for manual review.
+Only `0` passes. Code `1` indicates a failed check, `2` a usage or file
+error, and `3` an unknown result that needs a human look.
 
-In JSON, `compare` adds `verdict.status` with the value `compatible` (0),
-`incompatible` (1) or `unknown` (3). Only `compatible` sets `verdict.ok`
-to `true`. A file error produces no verdict.
+In JSON, both `check` and `compare` add `verdict.status` with the value
+`compatible` (0), `incompatible` (1) or `unknown` (3). Only `compatible`
+sets `verdict.ok` to `true`. A file error produces no verdict. A `check`
+verdict also carries an `unchecked` list: items apkfit could not check,
+such as a missing `targetSdk` below API 34 or an APK with no native code, are listed
+there instead of being called "all checks passed".
 
 ```yaml
 - run: apkfit check build/app.apk --api 31 --abi arm64-v8a
@@ -89,6 +96,13 @@ to `true`. A file error produces no verdict.
   normal phone anyway.
 - **Minimum Android: unknown** — the manifest is missing the SDK info.
   apkfit skips that check instead of guessing.
+- **ABI: unknown** — the APK has native code but no `--abi` was given,
+  or the phone ABI is one apkfit has no compatibility data for (like
+  `riscv64`). Give `--abi` and retry.
+- **Target Android unknown** — on API 34 or later, a missing or unreadable
+  `targetSdk` prevents apkfit from checking the install floor. Expect
+  `unknown` (exit 3) unless another check already rules out installation.
+  On earlier versions, the missing value appears under "Not checked".
 
 ## Next steps
 

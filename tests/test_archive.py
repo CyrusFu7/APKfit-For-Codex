@@ -38,6 +38,18 @@ def test_normal_archive(tmp_path, compression):
     assert info.fingerprint is None
 
 
+def test_abi_requires_a_direct_native_library(tmp_path):
+    path = make_apk(tmp_path, extra=[
+        ("lib/x86/", b""),
+        ("lib/x86/README.txt", b"notes"),
+        ("lib/x86_64/sub/libnested.so", b""),
+        ("lib/armeabi/notes.so.txt", b""),
+        ("lib/arm64-v8a/libdemo.so", b""),
+        ("lib/arm64-v8a/libother.so", b""),
+    ])
+    assert inspect_apk(path).abis == ["arm64-v8a"]
+
+
 def test_missing_manifest(tmp_path):
     path = tmp_path / "empty.apk"
     with zipfile.ZipFile(path, "w"):

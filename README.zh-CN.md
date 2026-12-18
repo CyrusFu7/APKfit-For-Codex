@@ -22,7 +22,10 @@ $ apkfit check MusicSquare-1.0.apk --api 31 --abi arm64-v8a --lang zh
 
 ✅ 结论: 可以在这台手机上安装
   原因:
-    - 全部检查通过
+    - 能检查的项目都通过了
+  未检查的项目:
+    - 这个 APK 没有原生代码，架构检查不适用
+    - 无法确认是否为可调试版本
   提醒:
     - 这个应用允许明文（http）网络流量
 ```
@@ -69,9 +72,40 @@ apkfit check app.apk --api 31 --abi arm64-v8a
 ```
 
 - `--api` 是手机的安卓 API 级别（31 = Android 12，34 = Android 14）。
-  在“设置 → 关于手机 → Android 版本”里可以查到。
+  在“设置 → 关于手机 → Android 版本”里可以查到。只接受 1–36。
 - `--abi` 是手机的 CPU 架构（现在大部分手机都是 `arm64-v8a`）。不写
-  就跳过架构检查。
+  就跳过架构检查。接受的名字有 `arm64-v8a`、`armeabi-v7a`、`armeabi`、
+  `x86_64`、`x86` 和 `riscv64`（不区分大小写），其他的都算用法错误。
+
+部分 64 位手机只支持 64 位应用。若匹配的原生库只有 32 位版本，而手机
+架构为 64 位，且没有其他明确阻止安装的条件，apkfit 会返回 `unknown`
+（退出码 3）。请核对手机支持的 ABI 列表。工具只把直接位于
+`lib/<abi>/` 下的 `lib*.so` 文件计为原生库。
+
+| 手机架构 | 可匹配的 APK 架构（64 位手机的 32 位支持需要确认） |
+| --- | --- |
+| `arm64-v8a` | `arm64-v8a`、`armeabi-v7a`、`armeabi` |
+| `x86_64` | `x86_64`、`x86` |
+| `armeabi-v7a` | `armeabi-v7a`、`armeabi` |
+| `x86` | `x86` |
+| `armeabi` | `armeabi` |
+
+`riscv64` 是个真实存在的架构名，但 apkfit 还没有它的兼容数据，
+所以用它查会得到 `unknown`，而不是乱猜。x86 手机跑不了 ARM 代码。
+
+`check` 和 `compare` 一样是三态：`compatible`（退出码 0）、
+`incompatible`（退出码 1）或 `unknown`（退出码 3）。`minSdk` 缺失、
+带原生代码的 APK 没给 `--abi`、或者架构不认识，结论会是 `unknown`，
+而不是一句假的“能装”。没查到的项目（没有原生代码、API 34 以下的设备上 `targetSdk` 未知、
+是否可调试/明文流量未知）会单独列在“未检查的项目”里，不会再说
+“全部检查通过”。
+
+安卓还会按 `targetSdk` 拦新安装：API 34 拒绝目标版本低于 23 的应用，
+API 35 把门槛提高到 24，apkfit 按这两条线判安装失败。
+在 API 34 及以上的设备上，如果缺少或读不到 `targetSdk`，且没有其他
+明确阻止安装的条件，结论为 `unknown`。更早的
+“目标版本太旧”提醒（手机 API 比 `targetSdk` 大 4 以上）只是一句提醒，
+4 这个数是 apkfit 自己约定的，不是安卓的规则。
 
 如果装不上，apkfit 会用大白话告诉你原因：
 
@@ -81,9 +115,11 @@ $ apkfit check YunGet-2.7.44-arm64-v8a.apk --api 31 --abi x86
 ❌ 结论: 无法在这台手机上安装
   原因:
     - 只带了 arm64-v8a 的原生代码，但这台手机需要 x86
+  未检查的项目:
+    - 无法确认是否为可调试版本
+    - 无法确认这个应用是否允许明文（http）流量
   提醒:
-    - 申请了敏感权限：android.permission.POST_NOTIFICATIONS、
-      android.permission.CAMERA、android.permission.WRITE_EXTERNAL_STORAGE
+    - 申请了敏感权限：android.permission.POST_NOTIFICATIONS、android.permission.CAMERA
 ```
 
 ### `compare` —— 新 APK 能直接覆盖安装到旧版本上吗？
@@ -140,7 +176,7 @@ apkfit check app.apk --api 31 --format json     # 给脚本和 CI 用的 JSON
 | `0` | 结论通过（能装 / 兼容） |
 | `1` | 结论不通过（装不上 / 不兼容） |
 | `2` | 用法或文件错误（文件不存在、不是 APK、AndroidManifest.xml 已损坏……） |
-| `3` | 无法确认升级兼容性（仅 `compare`） |
+| `3` | 无法确认兼容性（`check` 和 `compare` 都可能出现） |
 
 如果二进制 `AndroidManifest.xml` 文件头声明的长度与清单的实际长度不符，
 apkfit 会以退出码 `2` 结束，不输出判断结论。
@@ -158,9 +194,17 @@ CI 只应在退出码为 `0` 时放行。原先只处理 `0` 到 `2` 的脚本�
 | 检查项 | 数据来源 |
 | --- | --- |
 | `minSdk` 对比手机 API 级别 | `AndroidManifest.xml` |
-| 原生架构对比手机 ABI | `lib/<abi>/` 目录 |
+| 原生架构对比手机 ABI（按兼容表判断，不是字符串相等） | `lib/<abi>/lib*.so` 文件 |
+| `targetSdk` 低于安装门槛（API 34：23，API 35+：24） | `AndroidManifest.xml` |
 | 包名是否相同 / versionCode 是否倒退 / 证书指纹是否匹配 | 清单 + 证书 SHA-256 |
+| 无法确认的项：`minSdk` 缺失、带原生代码的 APK 没给 `--abi`、架构不认识 | 清单 / 命令行输入 |
 | 提醒：可调试版本、明文流量、过旧的 `targetSdk`、敏感权限 | 清单 |
+
+权限会去重，`uses-permission-sdk-23` / `uses-permission-sdk-m` 声明的
+权限也会收集。只有在手机上实际会申请的权限才会提醒：`maxSdkVersion`
+低于手机 API 的权限、或者只在 API 23+ 才申请的权限出现在老手机上时，
+都不会提醒。敏感权限清单按 Android 16（API 36）更新；存储权限在
+API 33 已被 `READ_MEDIA_*` 取代，所以只在 API 32 及以下的手机上提醒。
 
 ## 如何理解签名信息
 
