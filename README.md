@@ -61,6 +61,8 @@ tool.
 
 ## Install
 
+**v0.2.0** adds exit code `3` for unknown results. Check the [migration notes](CHANGELOG.md) before upgrading automation.
+
 From the repository root or an extracted source archive, use Python 3.10+
 in a virtual environment. The installed CLI uses only the standard library.
 

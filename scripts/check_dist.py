@@ -26,7 +26,7 @@ def check_contents(sdist, wheel, tmp):
     package = {p.relative_to(ROOT / "src").as_posix()
                for p in (ROOT / "src/apkfit").glob("*.py")}
     required = {"conftest.py", "LICENSE", "pyproject.toml", "README.md", "README.zh-CN.md"}
-    required.update({"MANIFEST.in", "scripts/check_dist.py", "tests/README.md",
+    required.update({"CHANGELOG.md", "MANIFEST.in", "scripts/check_dist.py", "tests/README.md",
                      "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "docs/getting-started.md"})
     required.update("src/" + name for name in package)
     required.update("tests/" + p.name for p in (ROOT / "tests").glob("*.py"))

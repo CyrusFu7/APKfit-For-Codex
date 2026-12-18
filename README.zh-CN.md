@@ -55,6 +55,8 @@ $ apkfit check MusicSquare-1.0.apk --api 31 --abi arm64-v8a --lang zh
 
 ## 安装
 
+**v0.2.0** 对无法确认的结果返回退出码 `3`。升级自动化脚本前请查看[迁移说明](CHANGELOG.md)。
+
 请使用 Python 3.10 或更高版本，在仓库根目录或解压后的源码目录中
 激活虚拟环境，执行以下命令。安装完成后，CLI 只依赖 Python 标准库。
 

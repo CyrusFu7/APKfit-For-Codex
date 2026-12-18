@@ -1,0 +1,50 @@
+name: Release assets
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Verify release artifacts
+        run: |
+          python -m pip install "pip>=22.3" build pytest
+          python -m build
+          python scripts/check_dist.py dist --tag "$GITHUB_REF_NAME"
+          cd dist
+          sha256sum *.whl *.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: dist/
+          retention-days: 1
+
+  attach:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: dist
+      - name: Attach verified files to the published release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c SHA256SUMS
+          gh release upload "$GITHUB_REF_NAME" ./*.whl ./*.tar.gz SHA256SUMS --repo "$GITHUB_REPOSITORY"

@@ -1,4 +1,4 @@
-include README.zh-CN.md CONTRIBUTING.md CODE_OF_CONDUCT.md
+include CHANGELOG.md README.zh-CN.md CONTRIBUTING.md CODE_OF_CONDUCT.md
 include docs/getting-started.md
 include conftest.py tests/*.py tests/README.md
 include scripts/check_dist.py
