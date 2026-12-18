@@ -258,10 +258,15 @@ apkfit 按需读取 ZIP 中央目录、清单和签名信息，无需将整个 A
 ## 开发
 
 ```bash
-git clone https://github.com/CyrusFu7/apkfit.git
-cd apkfit
-python -m pytest -q
+git clone https://github.com/CyrusFu7/APKfit-For-Codex.git
+cd APKfit-For-Codex
+python -m pip install pytest
+python -m pytest -q -rs
 ```
+
+[测试样本](tests/README.md)在本地生成。运行
+`python -m pytest -q -m "not real_apk"` 可单独验证无需私人 APK 的场景。
+全量测试会将缺少真实 APK 的用例标记为跳过。
 
 Python 3.10+，只用标准库；测试用 `pytest`。见
 [CONTRIBUTING.md](CONTRIBUTING.md)。

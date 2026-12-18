@@ -8,6 +8,7 @@ import zipfile
 
 import pytest
 
+from apk_builder import write_apk
 from axml_builder import ANDROID_NS, ManifestBuilder, sample_manifest
 from conftest import MUSICSQUARE, PODS_V1, PODS_V1_1, YUNGET
 from pkcs7_builder import fake_pkcs7
@@ -27,6 +28,7 @@ def run_cli(*args) -> subprocess.CompletedProcess:
     )
 
 
+@pytest.mark.real_apk
 @pytest.mark.skipif(not os.path.exists(MUSICSQUARE), reason="fixture APK absent")
 def test_info_musicsquare():
     result = run_cli("info", MUSICSQUARE)
@@ -35,6 +37,7 @@ def test_info_musicsquare():
     assert "1.0" in result.stdout
 
 
+@pytest.mark.real_apk
 @pytest.mark.skipif(not os.path.exists(MUSICSQUARE), reason="fixture APK absent")
 def test_check_musicsquare_on_api31_ok():
     result = run_cli("check", MUSICSQUARE, "--api", "31", "--abi", "arm64-v8a")
@@ -42,6 +45,7 @@ def test_check_musicsquare_on_api31_ok():
     assert "Should install" in result.stdout
 
 
+@pytest.mark.real_apk
 @pytest.mark.skipif(not os.path.exists(MUSICSQUARE), reason="fixture APK absent")
 def test_check_musicsquare_on_too_old_phone_fails():
     # MusicSquare needs API 26; an API 21 phone (Android 5.0) cannot run it.
@@ -50,6 +54,7 @@ def test_check_musicsquare_on_too_old_phone_fails():
     assert "Won't install" in result.stdout
 
 
+@pytest.mark.real_apk
 @pytest.mark.skipif(not os.path.exists(YUNGET), reason="fixture APK absent")
 def test_check_yunget_abi_mismatch_fails():
     # YunGet ships arm64-v8a native code only; an x86 phone cannot run it.
@@ -58,6 +63,7 @@ def test_check_yunget_abi_mismatch_fails():
     assert "arm64-v8a" in result.stdout
 
 
+@pytest.mark.real_apk
 @pytest.mark.skipif(
     not (os.path.exists(PODS_V1) and os.path.exists(PODS_V1_1)),
     reason="fixture APKs absent",
@@ -68,6 +74,7 @@ def test_compare_pods_upgrade_ok():
     assert "Should install over" in result.stdout
 
 
+@pytest.mark.real_apk
 @pytest.mark.skipif(
     not (os.path.exists(PODS_V1) and os.path.exists(MUSICSQUARE)),
     reason="fixture APKs absent",
@@ -96,6 +103,7 @@ def test_check_rejects_truncated_manifest(tmp_path):
     assert "Traceback" not in result.stderr
 
 
+@pytest.mark.real_apk
 @pytest.mark.skipif(not os.path.exists(MUSICSQUARE), reason="fixture APK absent")
 def test_json_output_is_valid():
     result = run_cli(
@@ -108,16 +116,7 @@ def test_json_output_is_valid():
 
 
 def _write_apk(path, version, certificate):
-    builder = ManifestBuilder()
-    builder.element("manifest", [
-        ("", "package", "com.example.demo"),
-        (ANDROID_NS, "versionCode", version),
-    ])
-    with zipfile.ZipFile(path, "w") as apk:
-        apk.writestr("AndroidManifest.xml", builder.build())
-        if certificate is not None:
-            apk.writestr("META-INF/TEST.RSA", certificate)
-    return str(path)
+    return write_apk(path, version_code=version, signature=certificate, sdk=None)
 
 
 @pytest.mark.parametrize("lang", ["en", "zh"])
@@ -230,25 +229,7 @@ def test_compare_unresolved_signer_is_unknown(tmp_path, lang, detail):
 # -- APK-05: tri-state check, ABI table, CLI validation ---------------
 
 def _write_apk_with_lib(path, abi, *, min_sdk=26, target_sdk=34):
-    builder = ManifestBuilder()
-    builder.element(
-        "manifest",
-        [
-            ("", "package", "com.example.demo"),
-            (ANDROID_NS, "versionCode", 3),
-        ],
-    )
-    builder.element(
-        "uses-sdk",
-        [
-            (ANDROID_NS, "minSdkVersion", min_sdk),
-            (ANDROID_NS, "targetSdkVersion", target_sdk),
-        ],
-    )
-    with zipfile.ZipFile(path, "w") as apk:
-        apk.writestr("AndroidManifest.xml", builder.build())
-        apk.writestr(f"lib/{abi}/libdemo.so", b"\x7fELF fake")
-    return str(path)
+    return write_apk(path, abis=(abi,), sdk=(min_sdk, target_sdk))
 
 
 @pytest.mark.parametrize("lang, detail", [("en", "32-bit"), ("zh", "32 位")])
@@ -460,3 +441,47 @@ def test_translations_have_matching_keys_and_placeholders():
     assert en.keys() == zh.keys()
     for key in en:
         assert fields(en[key]) == fields(zh[key]), key
+
+
+# APK-07: public, generated counterparts of the optional local APK tests.
+def test_generated_info_and_json(tmp_path):
+    path = write_apk(tmp_path / "demo.apk", version_name="版本🚀", utf8=True)
+    text = run_cli("info", path)
+    assert text.returncode == 0
+    assert "com.example.demo" in text.stdout and "版本🚀" in text.stdout
+    result = run_cli("check", path, "--api", "31", "--format", "json")
+    assert result.returncode == 0
+    payload = json.loads(result.stdout)
+    assert payload["package"] == "com.example.demo"
+    assert payload["version_name"] == "版本🚀"
+    assert payload["abis"] == []
+    assert payload["verdict"]["ok"] is True
+
+
+@pytest.mark.parametrize("abis, api, phone, code, detail", [
+    ((), "31", "arm64-v8a", 0, "Should install"),
+    ((), "21", "arm64-v8a", 1, "API 26"),
+    (("arm64-v8a",), "31", "x86", 1, "arm64-v8a"),
+    (("x86", "arm64-v8a"), "31", "arm64-v8a", 0, "Should install"),
+    (("x86", "arm64-v8a"), "31", "x86", 0, "Should install"),
+])
+def test_generated_phone_matrix(tmp_path, abis, api, phone, code, detail):
+    path = write_apk(tmp_path / "app.apk", abis=abis)
+    result = run_cli("check", path, "--api", api, "--abi", phone)
+    assert result.returncode == code
+    assert detail in result.stdout
+    assert result.stderr == ""
+
+
+@pytest.mark.parametrize("package, code, detail", [
+    ("com.example.demo", 0, "Should install over"),
+    ("com.example.other", 1, "different apps"),
+])
+def test_generated_upgrade_identity(tmp_path, package, code, detail):
+    signature = fake_pkcs7()
+    old = write_apk(tmp_path / "old.apk", version_code=1, signature=signature)
+    new = write_apk(tmp_path / "new.apk", package=package, version_code=2,
+                    signature=signature, utf8=True)
+    result = run_cli("compare", old, new)
+    assert result.returncode == code
+    assert detail in result.stdout

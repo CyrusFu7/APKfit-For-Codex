@@ -13,6 +13,7 @@ from apkfit.certs import (
     ID_V2_SIGNATURE, ID_V3_SIGNATURE, SIGNING_BLOCK_MAGIC,
     certificate_fingerprints, sha256_hex, signing_block_certs,
 )
+from apk_builder import write_apk
 from axml_builder import sample_manifest
 from pkcs7_builder import PUBLIC_KEY, certificate, fake_pkcs7
 
@@ -48,6 +49,15 @@ def test_abi_requires_a_direct_native_library(tmp_path):
         ("lib/arm64-v8a/libother.so", b""),
     ])
     assert inspect_apk(path).abis == ["arm64-v8a"]
+
+
+def test_generated_multi_abi_sample_is_reproducible(tmp_path):
+    options = dict(utf8=True, abis=("x86", "arm64-v8a"), signature=fake_pkcs7())
+    first, second = tmp_path / "first.apk", tmp_path / "second.apk"
+    write_apk(first, **options)
+    write_apk(second, **options)
+    assert first.read_bytes() == second.read_bytes()
+    assert inspect_apk(first).abis == ["arm64-v8a", "x86"]
 
 
 def test_missing_manifest(tmp_path):

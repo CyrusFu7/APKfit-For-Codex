@@ -27,3 +27,4 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["real_apk: optional integration tests using local APK files"]

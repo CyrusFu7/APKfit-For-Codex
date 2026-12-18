@@ -5,7 +5,7 @@ needing a real APK on disk.  The builder writes the same chunk layout
 a real ``aapt`` output uses, just much smaller:
 
     file header (magic 0x0003)
-    string pool chunk (UTF-16 strings)
+    string pool chunk (UTF-16 or UTF-8 strings)
     start-element chunks for <manifest>, <uses-sdk>, ...
     end-element chunks
 
@@ -24,10 +24,20 @@ TYPE_INT_BOOLEAN = 0x12
 ANDROID_NS = "http://schemas.android.com/apk/res/android"
 
 
+def _utf8_length(n: int) -> bytes:
+    """Encode a 15-bit AXML length in one or two bytes."""
+    if n > 0x7FFF:
+        raise ValueError("string too long for a UTF-8 pool")
+    if n < 128:
+        return bytes([n])
+    return bytes([0x80 | (n >> 8), n & 0xFF])
+
+
 class ManifestBuilder:
     """Collect strings and elements, then emit one AXML byte string."""
 
-    def __init__(self):
+    def __init__(self, *, utf8: bool = False):
+        self.utf8 = utf8
         self.strings: list[str] = []
         self._index: dict[str, int] = {}
         self.elements: list[tuple[str, list[tuple[str, str, object]]]] = []
@@ -57,8 +67,18 @@ class ManifestBuilder:
         body = b""
         for text in self.strings:
             offsets.append(len(body))
-            encoded = text.encode("utf-16-le")
-            body += struct.pack("<H", len(text)) + encoded + b"\x00\x00"
+            utf16 = text.encode("utf-16-le")
+            units = len(utf16) // 2
+            if self.utf8:
+                raw = text.encode("utf-8")
+                body += _utf8_length(units) + _utf8_length(len(raw)) + raw + b"\0"
+            else:
+                if units >= 0x8000:
+                    body += struct.pack("<HH", 0x8000 | (units >> 16), units & 0xFFFF)
+                else:
+                    body += struct.pack("<H", units)
+                body += utf16 + b"\0\0"
+        body += bytes(-len(body) % 4)
         header_size = 28
         strings_start = header_size + 4 * len(self.strings)
         size = strings_start + len(body)
@@ -69,7 +89,7 @@ class ManifestBuilder:
             size,
             len(self.strings),
             0,  # style_count
-            0,  # flags: UTF-16 strings
+            0x100 if self.utf8 else 0,
             strings_start,
             0,  # styles_start
         )
@@ -138,9 +158,14 @@ class ManifestBuilder:
                     self.s(value)
         out = struct.pack("<HHI", 0x0003, 8, 0)  # file header (size patched below)
         out += self._string_pool()
-        for tag, attrs in self.elements:
-            out += self._element(tag, attrs)
-            out += self._end_element(tag)
+        # The first element is the root. All remaining elements are its children.
+        if self.elements:
+            root, attrs = self.elements[0]
+            out += self._element(root, attrs)
+            for tag, attrs in self.elements[1:]:
+                out += self._element(tag, attrs)
+                out += self._end_element(tag)
+            out += self._end_element(root)
         # Patch the file size into the header.
         out = out[:4] + struct.pack("<I", len(out)) + out[8:]
         return out
